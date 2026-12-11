@@ -1,0 +1,100 @@
+[
+  {
+    "id": "codex-review",
+    "topic": "Human code review",
+    "prompt": "Codex fixes a bug and reports green tests. What should the engineer do before merging?",
+    "options": [
+      "Rerun the same tests and merge if the result repeats.",
+      "Approve the patch once Codex explains its reasoning.",
+      "Review the diff and check the changed behaviour against the requirement.",
+      "Merge once another coding agent agrees with the patch."
+    ],
+    "correct": 2,
+    "explanation": "The engineer owns the merge decision. Reading the diff and checking the behaviour can uncover a change the tests missed.",
+    "slides": "4–6, 20"
+  },
+  {
+    "id": "scoped-instructions",
+    "topic": "Acceptance criteria",
+    "prompt": "Which instruction gives Codex a checkable finish line for the duplicate-registration bug?",
+    "options": [
+      "Keep the API. A second request for the same email must leave the seat count unchanged.",
+      "Improve registration reliability and follow the existing style.",
+      "Simplify the registration flow and document the new design.",
+      "Review the registration code and fix anything that looks suspicious."
+    ],
+    "correct": 0,
+    "explanation": "Preserving the API limits the scope. Comparing the seat count before and after a retry gives the reviewer an observable acceptance test.",
+    "slides": "7–8, 15"
+  },
+  {
+    "id": "idempotent-retry",
+    "topic": "Idempotent retries",
+    "prompt": "Aarav is registered. The event fills up, then he retries. What should the server do?",
+    "options": [
+      "Return “full” and leave his existing booking in place.",
+      "Cancel his existing booking and send him to the waitlist.",
+      "Return “confirmed” and deduct a seat for the retry.",
+      "Return “already registered” and leave the seat count unchanged."
+    ],
+    "correct": 3,
+    "explanation": "Check the existing registration before capacity. Aarav keeps his original seat, and repeating the request consumes no additional seat.",
+    "slides": "12–16"
+  },
+  {
+    "id": "test-evidence",
+    "topic": "What tests establish",
+    "prompt": "All four registration tests pass after the fix. Which claim does that result support?",
+    "options": [
+      "The service handles concurrent bookings correctly.",
+      "The four tested cases met their expected outcomes in that run.",
+      "Restarting the server preserves every registration.",
+      "The fix covers every way someone could register twice."
+    ],
+    "correct": 1,
+    "explanation": "The four cases covered first registration, a full event and two duplicate paths. Concurrency and restart recovery need their own evidence.",
+    "slides": "14–17"
+  },
+  {
+    "id": "membership-cost",
+    "topic": "Membership lookup",
+    "prompt": "For a Python set of registered emails, what is the average cost of checking whether one email is present?",
+    "options": [
+      "O(n), a scan of every registered email.",
+      "O(log n), a binary search over the emails.",
+      "O(1), a hash-based membership lookup.",
+      "O(n log n), sorting the emails before searching."
+    ],
+    "correct": 2,
+    "explanation": "A Python set uses hashing, so membership takes constant time on average. An unsorted list may require a scan of all n entries.",
+    "slides": "18"
+  },
+  {
+    "id": "last-seat-race",
+    "topic": "Concurrent bookings",
+    "prompt": "Two students request the last seat together. Which design keeps both from receiving a confirmation?",
+    "options": [
+      "Atomically claim a seat only if one remains, and confirm only a successful claim.",
+      "Read the seat count, send a confirmation, then update the count.",
+      "Store the two students’ email addresses in a set.",
+      "Disable the submit button after each student’s first tap."
+    ],
+    "correct": 0,
+    "explanation": "Both requests can read the same last seat. An atomic conditional claim coordinates the check and update so only one request can take it.",
+    "slides": "18–19"
+  },
+  {
+    "id": "proactive-dot",
+    "topic": "Proactive assistance",
+    "prompt": "Which task uses a dot’s ongoing assistance and keeps the student in control?",
+    "options": [
+      "Explain one interview problem in this conversation.",
+      "Submit every matching internship application automatically.",
+      "Rewrite a project whenever a new role is listed.",
+      "Track official openings for 12 weeks and flag deadlines for the student to review."
+    ],
+    "correct": 3,
+    "explanation": "A dot can carry a goal between conversations. The brief supplies a time horizon, verifiable sources and a clear point for human review.",
+    "slides": "24–25"
+  }
+]

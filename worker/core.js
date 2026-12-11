@@ -1,0 +1,95 @@
+const NOW = "CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)";
+const DAY = 86400000;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const id = () => crypto.randomUUID();
+function token() { return Array.from(crypto.getRandomValues(new Uint8Array(32)), v=>v.toString(16).padStart(2,'0')).join(''); }
+async function hash(s) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))), v=>v.toString(16).padStart(2,'0')).join(''); }
+function fail(status,code,dbMs) { throw Object.assign(new Error(code),{status,code,dbMs}); }
+function dbTiming(meta) { const ms=meta?.duration;return Number.isFinite(ms)?{'server-timing':'db;dur='+ms.toFixed(3)}:{}; }
+function cookie(req,name) { return (req.headers.get('Cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='))?.slice(name.length+1)||''; }
+function setCookie(name,value,age){return name+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+age;}
+const bind=(db,q,...args)=>args.length?db.prepare(q).bind(...args):db.prepare(q);
+function checkedID(value) { if(typeof value!=='string'||!UUID.test(value))fail(400,'INVALID_ID');return value; }
+async function jsonBody(req) {
+  if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''))fail(415,'JSON_REQUIRED');
+  const origin=req.headers.get('origin');
+  if(origin && origin!==new URL(req.url).origin)fail(403,'ORIGIN_DENIED');
+  const reader=req.body?.getReader(); if(!reader)fail(400,'INVALID_BODY');
+  let chunks=[],size=0;
+  while(true){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>4096){await reader.cancel();fail(413,'TOO_LARGE');}chunks.push(r.value);}
+  try {const data=JSON.parse(await new Blob(chunks).text());if(data&&typeof data==='object'&&!Array.isArray(data))return data;}catch{}
+  fail(400,'INVALID_BODY');
+}
+// Sites supplies these two identity fields after it authenticates the visitor.
+function presenterEmail(req,env) {
+  if (!req.headers.get('oai-authenticated-user-id')?.trim()) return null;
+  const email=req.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
+  if (!email) return null;
+  const allowed=String(env.PRESENTER_EMAILS || '').split(',').map(value=>value.trim().toLowerCase());
+  return allowed.includes(email) ? email : null;
+}
+function requireHost(req,env) {
+  if (!presenterEmail(req,env)) fail(403,'PRESENTER_REQUIRED');
+}
+async function clean(db) {
+  await db.batch([bind(db,'DELETE FROM rooms WHERE expires_at<='+NOW),
+    bind(db,'DELETE FROM host_sessions WHERE expires_at<='+NOW)]);
+}
+async function newRoom(env,b){
+  if(typeof b.allow_repeat!=='boolean')fail(400,'CHOOSE_REPEAT_POLICY');
+  await clean(env.DB);
+  for(let i=0;i<5;i++){
+    const pin=String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000),room=id(),projector=token();
+    const x=await bind(env.DB,'INSERT INTO rooms(id,pin,projector_token,allow_repeat,created_at,expires_at) VALUES(?,?,?,?,'+NOW+','+NOW+'+?) ON CONFLICT(pin) DO NOTHING',room,pin,projector,+b.allow_repeat,7*DAY).run();
+    if(x.meta.changes)return json({room_id:room,pin,projector_token:projector},201);
+  }fail(503,'TRY_AGAIN');
+}
+async function join(env,b,req){
+  if(typeof b.pin!=='string'||!/^\d{6}$/.test(b.pin))fail(400,'INVALID_PIN');
+  const name=typeof b.nickname==='string'?b.nickname.trim().normalize('NFC'):'';
+  if(!/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ._'’-]{0,21}$/u.test(name))fail(400,'INVALID_NICKNAME');
+  if(!Number.isInteger(b.avatar)||b.avatar<0||b.avatar>5)fail(400,'INVALID_AVATAR');
+  const room=await bind(env.DB,'SELECT id,phase FROM rooms WHERE pin=? AND expires_at>'+NOW,b.pin).first();
+  if(!room)fail(404,'ROOM_NOT_FOUND');
+  const oldKey=cookie(req,'sr_p_'+room.id);
+  if(oldKey){const p=await bind(env.DB,'SELECT id,removed FROM participants WHERE room_id=? AND token_hash=?',room.id,await hash(oldKey)).first();if(p?.removed)fail(403,'REMOVED');if(p)return json({room_id:room.id,participant_id:p.id});}
+  const key=token(),pid=id();
+  const x=await bind(env.DB,`INSERT INTO participants(id,room_id,token_hash,name,avatar,last_seen) SELECT ?,id,?,?,?,${NOW} FROM rooms WHERE id=? AND phase='LOBBY' AND expires_at>${NOW} ON CONFLICT DO NOTHING`,pid,await hash(key),name,b.avatar,room.id).run();
+  if(!x.meta.changes)fail(409,room.phase==='LOBBY'?'NAME_TAKEN':'JOIN_CLOSED');
+  return json({room_id:room.id,participant_id:pid},201,{...dbTiming(x.meta),'set-cookie':setCookie('sr_p_'+room.id,key,604800)});
+}
+async function actor(req,env,room,url,participantOnly=false){
+  if(!participantOnly){
+    const t=url.searchParams.get('projector');
+    if(t){const row=await bind(env.DB,'SELECT id FROM rooms WHERE id=? AND projector_token=? AND expires_at>'+NOW,room,t).first();if(!row)fail(403,'ROOM_ACCESS_REQUIRED');return {role:'projector'};}
+    const role=url.searchParams.get('role');
+    if(role==='host') { requireHost(req,env); return {role:'host'}; }
+    if(role!=='player'&&presenterEmail(req,env))return {role:'host'};
+  }
+  const key=cookie(req,'sr_p_'+room);
+  if(!key)fail(403,'ROOM_ACCESS_REQUIRED');
+  const p=await bind(env.DB,'SELECT p.id,p.removed FROM participants p JOIN rooms r ON r.id=p.room_id WHERE r.id=? AND p.token_hash=? AND r.expires_at>'+NOW,room,await hash(key)).first();
+  if(!p||p.removed)fail(403,p?.removed?'REMOVED':'ROOM_ACCESS_REQUIRED');
+  return {role:'player',pid:p.id,tokenHash:await hash(key)};
+}
+async function submit(req,env,b,url){
+  const room=checkedID(b.room_id),rid=checkedID(b.round_id),key=checkedID(b.idempotency_key);
+  if(!Number.isInteger(b.answer)||b.answer<0||b.answer>3)fail(400,'INVALID_ANSWER');
+  if('participant_id' in b||'accepted_at' in b||'winner_id' in b)fail(400,'UNEXPECTED_FIELD');
+  const a=await actor(req,env,room,url,true);
+  const corrects=QUESTIONS.map(q=>q.correct).join(',');
+  const query=`INSERT INTO submissions(id,room_id,round_number,round_id,participant_id,request_key,answer,is_correct,accepted_at)
+    SELECT ?,v.id,v.current_number,v.round_id,p.id,?,?,CASE WHEN ?=json_extract('[${corrects}]','$['||(v.current_number-1)||']') THEN 1 ELSE 0 END,${NOW}
+    FROM live_rooms v JOIN participants p ON p.room_id=v.id
+    WHERE v.id=? AND v.round_id=? AND v.status='QUESTION_OPEN' AND v.expires_at>${NOW} AND v.winner_id IS NULL AND p.token_hash=? AND p.removed=0
+    AND NOT EXISTS(SELECT 1 FROM receipts h WHERE h.participant_id=p.id AND h.request_key=?)
+    AND (v.allow_repeat=1 OR NOT EXISTS(SELECT 1 FROM rounds past WHERE past.room_id=v.id AND past.winner_id=p.id))
+    ON CONFLICT(room_id,round_number,participant_id) DO NOTHING`;
+  const [claim,last,state]=await env.DB.batch([bind(env.DB,query,id(),key,b.answer,b.answer,room,rid,a.tokenHash,key),
+    bind(env.DB,'SELECT result,accepted_at,response_time_ms,round_id FROM receipts WHERE participant_id=? AND request_key=? AND room_id=? AND EXISTS (SELECT 1 FROM participants WHERE id=? AND removed=0)',a.pid,key,room,a.pid),
+    bind(env.DB,`SELECT status,round_id,allow_repeat,EXISTS(SELECT 1 FROM rounds WHERE room_id=? AND winner_id=?) AS won FROM live_rooms WHERE id=?`,room,a.pid,room)]);
+  const receipt=last.results[0];if(receipt){if(receipt.round_id!==rid)fail(409,'KEY_REUSED');return json(receipt,200,dbTiming(claim.meta));}
+  const s=state.results[0];if(!s||s.round_id!==rid||s.status!=='QUESTION_OPEN')fail(409,'ROUND_CLOSED',claim.meta?.duration);
+  if(!s.allow_repeat&&s.won)fail(403,'REPEAT_INELIGIBLE',claim.meta?.duration);fail(409,'ALREADY_SUBMITTED',claim.meta?.duration);
+}
+

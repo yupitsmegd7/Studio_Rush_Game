@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Studio Rush build and local test output
+site.tar.gz
+node_modules/
+browser-evidence-*/
