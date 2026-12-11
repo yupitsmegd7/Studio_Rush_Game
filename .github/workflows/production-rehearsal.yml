@@ -16,7 +16,7 @@ jobs:
         with:
           node-version: '24'
       - name: Check production release
-        run: curl --fail --silent --show-error https://studio-rush-game.vercel.app/views.js | grep -F 'Answers open in' > /dev/null
+        run: curl --fail --silent --show-error https://studio-rush-game.vercel.app/app.js | grep -F 'sr-join:' > /dev/null
       - name: Run one 250-player room on production
         run: node tests/live.mjs load > "$RUNNER_TEMP/studio-rush-load.log"
         env:
@@ -29,7 +29,12 @@ jobs:
           node --input-type=module <<'JS'
           import { readFileSync } from 'node:fs';
           const report=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/studio-rush-load.json'));
-          for(const c of report.cohorts)console.log(JSON.stringify({joined:c.joined, submitted:c.submitted,responses:c.responses, issues:c.issues,stages:Object.fromEntries(Object.entries(c.stages).map(([k,v])=>[k,[v.ready,v.total]]))}));
+          for(const c of report.cohorts)console.log(JSON.stringify({joined:c.joined, submitted:c.submitted,responses:c.responses, issues:c.issues,sampleErrors:Object.fromEntries(Object.entries(c.stages).map(([k,v])=>[k,v.failures?.[0]?.error?.message])),stages:Object.fromEntries(Object.entries(c.stages).map(([k,v])=>[k,[v.ready,v.total]]))}));
           console.log(JSON.stringify({passed:report.passed,failure:report.failure?.message,cleanupFailures:report.cleanupFailures,latencies:report.latencies}));
           if (!report.passed || report.cohorts[0]?.responses?.CORRECT!==249 || report.cohorts[0]?.responses?.WON!==1)process.exitCode=1;
           JS
+      - name: Test presenter and phone interaction in two browser sessions
+        if: always()
+        run: |
+          npm install --prefix "$RUNNER_TEMP/quiz-browser" --no-save playwright-core@1.56.1
+          node tests/production-room-ui.cjs
