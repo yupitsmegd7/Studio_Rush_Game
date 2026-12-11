@@ -8,7 +8,7 @@ import sys
 import threading
 from urllib.parse import urlsplit
 
-ORIGIN = 'studio-rush-kiit.gouravduttagd7.chatgpt.site'
+ORIGIN = 'studiorushgame.vercel.app'
 LOCAL_CA = None
 if len(sys.argv) == 3:
     test_target = urlsplit(sys.argv[1])

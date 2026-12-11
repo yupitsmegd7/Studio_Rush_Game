@@ -12,7 +12,7 @@ import { verifyPersisted } from './verify-db.mjs';
 
 const bank = JSON.parse(await readFile(new URL('../worker/questions.json', import.meta.url)));
 const dir = await mkdtemp(join(tmpdir(),'studio-rush-integrity-'));
-const dbPath = join(dir, 'state.sqlite'), organiserToken = randomUUID();
+const dbPath = join(dir, 'state.sqlite');
 const sqlNow = "CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)";
 let server;
 const host = {}, primary = {}, other = {};
@@ -55,8 +55,7 @@ function query(sql,...params) {
 }
 
 try {
-  server=await startTestServer({dbPath,organiserToken});
-  host.cookie='fixture_session='+organiserToken;
+  server=await startTestServer({dbPath});
   room=checked(await call(host,'/api/rooms',{allow_repeat:true}));
   const first=checked(await call(primary,'/api/join',{pin:room.pin,nickname:'Aarav',avatar:1}));
   checked(await call(other,'/api/join',{pin:room.pin,nickname:'Mira',avatar:2}));
@@ -72,7 +71,7 @@ try {
   assert.equal(win.result,'WON');
   await verifyPersisted(dbPath,{room_id:room.room_id,round_id:s.round_id,round_number:1,expected_submissions:1,expected_winner_id:first.participant_id});
   await server.stop(); server=null;
-  server=await startTestServer({dbPath,organiserToken});
+  server=await startTestServer({dbPath});
   assert.equal((await state()).status,'QUESTION_OPEN');
   assert.equal((await state(primary)).me.submission,'WON');
   assert.deepEqual(checked(await submit(primary,s,bank[0].correct,key)),win);

@@ -1,4 +1,4 @@
-// Two isolated test identities at the same gateway boundary used in production.
+// Anonymous presenters own their rooms. Two tabs in the creating browser can run a game.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -9,9 +9,8 @@ const bank=JSON.parse(await readFile(new URL('../worker/questions.json',import.m
 const browser=await chromium.launch({executablePath:process.env.STUDIO_RUSH_BROWSER_EXECUTABLE || undefined});
 const site=await startTestServer();
 const button=(page,label)=>page.getByRole('button',{name:label,exact:true});
-async function session(profile) {
+async function session() {
   const context=await browser.newContext();
-  if(profile!==undefined) await context.addCookies([{name:'fixture_session',value:site.tokens[profile],url:site.origin}]);
   const page=await context.newPage();
   page.setDefaultTimeout(12000);
   return page;
@@ -24,33 +23,28 @@ async function csv(page) {
   return readFile(await (await downloaded).path(),'utf8');
 }
 try {
-  const [first,second,player,unlisted]=await Promise.all([session(0),session(1),session(),session(2)]);
-  await Promise.all([desk(first),desk(second),desk(unlisted),desk(player)]);
-  await player.getByRole('link',{name:'Sign in with ChatGPT'}).waitFor();
-  await unlisted.getByRole('link',{name:'Switch account'}).waitFor();
-  for (const [i,page] of [first,second].entries()) {
-    await page.getByText('Signed in as '+site.accounts[i],{exact:false}).waitFor();
+  const [first,unlisted,player]=await Promise.all([session(),session(),session()]);
+  await Promise.all([desk(first),desk(unlisted)]);
+  for (const page of [first,unlisted]) {
     await button(page,'Create room').click();
     await phase(page,'lobby');
   }
-  const secondRoom=second.url();
   const join=await first.locator('.join-address').getAttribute('href');
   const pin=new URL(join).searchParams.get('pin');
-  await desk(first);
-  await first.getByRole('link',{name:'Room '+new URL(await second.locator('.join-address').getAttribute('href')).searchParams.get('pin')}).click();
-  assert.equal(first.url(),secondRoom);
-  await Promise.all([desk(first),desk(second)]);
-  for(const page of [first,second]) await page.getByRole('link',{name:'Room '+pin}).click();
-  assert.equal(first.url(),second.url());
+  const second=await first.context().newPage();
+  await desk(second);
+  await second.getByRole('link',{name:'Room '+pin}).click();
+  await phase(second,'lobby');
   await player.goto(join);
   await player.getByLabel('Nickname').fill('QA Student');
   await button(player,'Join room').click();
   await phase(player,'lobby');
   const rid=new URL(first.url()).searchParams.get('room');
   for (const page of [unlisted,player]) {
-    assert.equal((await page.request.get(site.origin+'/api/rooms')).status(),403);
+    const rooms=await (await page.request.get(site.origin+'/api/rooms')).json();
+    assert(!rooms.rooms.some(r=>r.room_id===rid));
     assert.equal((await page.request.get(site.origin+'/api/export?room_id='+rid)).status(),403);
-    for (const path of ['action','distribute','rooms','kick']) {
+    for (const path of ['action','distribute','kick']) {
       assert.equal((await page.request.post(site.origin+'/api/'+path,{data:{room_id:rid}})).status(),403);
     }
     assert.equal((await page.request.put(site.origin+'/api/questions',{data:{room_id:rid}})).status(),403);
@@ -93,7 +87,7 @@ try {
   assert.equal(rows.length,8);
   assert(rows[1].includes('QA Student'));
   assert.equal(site.database.prepare('SELECT count(*) AS n FROM rounds WHERE room_id=? AND winner_id IS NOT NULL').get(rid).n,7);
-  console.log('PASS two separate presenters, cross-room control, anonymous play, pause/resume, seven wins, standings, reveal and CSV export.');
+  console.log('PASS separate presenters, same-browser control, anonymous play, pause/resume, seven wins, standings, reveal and CSV export.');
 } finally {
   await browser.close();
   await site.stop();

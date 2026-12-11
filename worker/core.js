@@ -23,16 +23,25 @@ async function jsonBody(req, maxBytes=4096) {
   try {const data=JSON.parse(await new Blob(chunks).text());if(data&&typeof data==='object'&&!Array.isArray(data))return data;}catch{}
   fail(400,'INVALID_BODY');
 }
-// Sites supplies these two identity fields after it authenticates the visitor.
-function presenterEmail(req,env) {
-  if (!req.headers.get('oai-authenticated-user-id')?.trim()) return null;
-  const email=req.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
-  if (!email) return null;
-  const allowed=String(env.PRESENTER_EMAILS || '').split(',').map(value=>value.trim().toLowerCase());
-  return allowed.includes(email) ? email : null;
+const hostCookie = room => 'sr_h_' + room;
+async function hostsRoom(req,db,room) {
+  const key=cookie(req,hostCookie(room));
+  if(!/^[a-f0-9]{64}$/.test(key))return false;
+  return !!await bind(db,'SELECT room_id FROM room_presenters WHERE room_id=? AND token_hash=?',room,await hash(key)).first();
 }
-function requireHost(req,env) {
-  if (!presenterEmail(req,env)) fail(403,'PRESENTER_REQUIRED');
+async function requireHost(req,db,room) {
+  if(!await hostsRoom(req,db,room))fail(403,'ROOM_ACCESS_REQUIRED');
+}
+async function hostedRooms(req,db) {
+  const keys=(req.headers.get('cookie')||'').split(';').map(s=>s.trim())
+    .filter(s=>/^sr_h_[0-9a-f-]{36}=[0-9a-f]{64}$/.test(s)).map(s=>s.split('=')[1]);
+  if(!keys.length)return [];
+  const hashes=await Promise.all(keys.map(hash));
+  const rows=await bind(db,`SELECT r.id AS room_id,r.pin,r.status,r.current_number AS round_number
+    FROM live_rooms r JOIN room_presenters h ON h.room_id=r.id
+    WHERE h.token_hash IN (SELECT value FROM json_each(?)) AND r.expires_at>${NOW}
+    ORDER BY r.created_at DESC,r.id`,JSON.stringify(hashes)).all();
+  return rows.results;
 }
 async function clean(db) {
   await db.batch([bind(db,'DELETE FROM rooms WHERE expires_at<='+NOW),
@@ -65,13 +74,15 @@ async function replaceQuestions(db,b) {
 async function newRoom(env,b){
   if(typeof b.allow_repeat!=='boolean')fail(400,'CHOOSE_REPEAT_POLICY');
   const questions=b.questions===undefined?null:checkedQuestions(b.questions);
+  const hostKey=token(), hostHash=await hash(hostKey);
   await clean(env.DB);
   for(let i=0;i<5;i++){
     const pin=String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000),room=id(),projector=token();
     const queries=[bind(env.DB,'INSERT INTO rooms(id,pin,projector_token,allow_repeat,question_count,created_at,expires_at) VALUES(?,?,?,?,?,'+NOW+','+NOW+'+?) ON CONFLICT(pin) DO NOTHING',room,pin,projector,+b.allow_repeat,questions?.length??QUESTIONS.length,7*DAY)];
     if(questions)queries.push(insertQuestions(env.DB,room,questions,'EXISTS(SELECT 1 FROM rooms WHERE id=?)',[room]));
+    queries.push(bind(env.DB,'INSERT INTO room_presenters(room_id,token_hash) SELECT id,? FROM rooms WHERE id=?',hostHash,room));
     const [x]=await env.DB.batch(queries);
-    if(x.meta.changes)return json({room_id:room,pin,projector_token:projector},201);
+    if(x.meta.changes)return json({room_id:room,pin,projector_token:projector},201,{'set-cookie':setCookie(hostCookie(room),hostKey,604800)});
   }fail(503,'TRY_AGAIN');
 }
 async function join(env,b,req){
@@ -93,8 +104,8 @@ async function actor(req,env,room,url,participantOnly=false){
     const t=url.searchParams.get('projector');
     if(t){const row=await bind(env.DB,'SELECT id FROM rooms WHERE id=? AND projector_token=? AND expires_at>'+NOW,room,t).first();if(!row)fail(403,'ROOM_ACCESS_REQUIRED');return {role:'projector'};}
     const role=url.searchParams.get('role');
-    if(role==='host') { requireHost(req,env); return {role:'host'}; }
-    if(role!=='player'&&presenterEmail(req,env))return {role:'host'};
+    if(role==='host'){await requireHost(req,env.DB,room);return {role:'host'};}
+    if(role!=='player'&&await hostsRoom(req,env.DB,room))return {role:'host'};
   }
   const key=cookie(req,'sr_p_'+room);
   if(!key)fail(403,'ROOM_ACCESS_REQUIRED');

@@ -1,6 +1,5 @@
 // File-backed test binding for the Worker. Never deploy this module.
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolve, join } from 'node:path';
 import { readFile, readdir, mkdtemp, rm } from 'node:fs/promises';
@@ -64,17 +63,14 @@ async function migrate(database) {
   }
 }
 
-export async function startTestServer({ dbPath, organiserToken = randomBytes(32).toString('hex'), port = 0 } = {}) {
+export async function startTestServer({ dbPath, port = 0 } = {}) {
   const ownedDir = dbPath ? null : await mkdtemp(join(tmpdir(), 'studio-rush-test-'));
   dbPath ||= join(ownedDir, 'rooms.sqlite');
   const source = pathToFileURL(join(repo, 'dist/server/index.js'));
   const { default: worker } = await import(source.href);
   const database = new DatabaseSync(dbPath);
   await migrate(database);
-  // Only this loopback adapter models already authenticated Sites sessions.
-  const accounts = ['gourav@example.test','ashmit@example.test','student@example.test'];
-  const tokens = [organiserToken, randomBytes(32).toString('hex'), randomBytes(32).toString('hex')];
-  const env = { DB: binding(database), PRESENTER_EMAILS: accounts.slice(0,2).join(',') };
+  const env = { DB: binding(database) };
   const pending = new Set();
   let origin;
   const server = createServer(async (incoming, outgoing) => {
@@ -85,14 +81,6 @@ export async function startTestServer({ dbPath, organiserToken = randomBytes(32)
       for (const [name, value] of Object.entries(incoming.headers)) {
         if (Array.isArray(value)) for (const item of value) headers.append(name, item);
         else if (value !== undefined) headers.set(name, value);
-      }
-      headers.delete('oai-authenticated-user-id');
-      headers.delete('oai-authenticated-user-email');
-      const session = (headers.get('cookie') || '').split(';').map(pair=>pair.trim()).find(pair=>pair.startsWith('fixture_session='));
-      const profile = tokens.indexOf(session?.slice('fixture_session='.length));
-      if (profile >= 0) {
-        headers.set('oai-authenticated-user-id','fixture-user-' + profile);
-        headers.set('oai-authenticated-user-email',accounts[profile]);
       }
       const init = { method: incoming.method, headers, signal: controller.signal };
       if (init.method !== 'GET' && init.method !== 'HEAD') {
@@ -133,14 +121,12 @@ export async function startTestServer({ dbPath, organiserToken = randomBytes(32)
     database.close();
     if (ownedDir) await rm(ownedDir, { recursive: true, force: true });
   }
-  return { origin, dbPath, accounts, tokens, database, stop };
+  return { origin, dbPath, database, stop };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const organiserToken = process.env.STUDIO_RUSH_FIXTURE_TOKEN;
-  if (!organiserToken) throw new Error('Set a disposable local STUDIO_RUSH_FIXTURE_TOKEN to start the loopback test service.');
   const site = await startTestServer({
-    dbPath: process.env.STUDIO_RUSH_DB, organiserToken, port: Number(process.env.STUDIO_RUSH_PORT || 0)
+    dbPath: process.env.STUDIO_RUSH_DB, port: Number(process.env.STUDIO_RUSH_PORT || 0)
   });
   console.log('Local test Worker:', site.origin);
   const close = () => { site.stop().then(() => process.exit(0)).catch(() => process.exit(1)); };

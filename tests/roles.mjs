@@ -9,8 +9,8 @@ async function call(path,body,cookie=''){
 }
 const session=r=>r.headers.getSetCookie()[0].split(';')[0];
 try{
- const h='fixture_session='+site.tokens[0];
- const created=await call('/api/rooms',{allow_repeat:true},h);
+ const created=await call('/api/rooms',{allow_repeat:true});
+ const h=session(created);
  assert.equal(created.status,201);
  const room=await created.json();
  const p=await call('/api/join',{pin:room.pin,nickname:'QA Orchid',avatar:1});
@@ -22,7 +22,7 @@ try{
  }
  assert.equal((await call('/api/kick',{room_id:room.room_id,participant_id:user.participant_id},player)).status,403);
  assert.equal((await call('/api/distribute',{room_id:room.room_id,round_number:1,distributed:true},player)).status,403);
- assert.equal((await call('/api/rooms',{allow_repeat:true},player)).status,403);
+ assert.equal((await call('/api/rooms',{allow_repeat:true},player)).status,201);
  assert.equal((await call('/api/export?room_id='+room.room_id,undefined,player)).status,403);
  assert.equal((await call('/worker/questions.json',undefined,player)).status,404);
  assert.equal((await call('/api/action',{room_id:room.room_id,round_id:null,state_version:state.state_version,action:'explain'},h)).status,409);

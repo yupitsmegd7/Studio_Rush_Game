@@ -96,17 +96,6 @@
       (summary?'<p class="import-status" role="status">'+escape(summary)+'</p>'+action('clear-workbook','Clear selection','text-button'):'')+'</div>';
   }
   function hostEntry(m) {
-    if(m.loadingAuth)return '<section class="stage"><p class="eyebrow">Organiser access</p><h1 class="title">Opening presenter desk…</h1></section>';
-    const login = m.googleAuth ? '/auth/login' : '/signin-with-chatgpt?return_to=%2Fpresenter';
-    const provider = m.googleAuth ? 'Google' : 'ChatGPT';
-    const signOut = m.googleAuth
-      ? '<form method="post" action="/auth/logout"><button class="text-link" type="submit">Sign out</button></form>'
-      : '<a href="/signout-with-chatgpt?return_to=%2Fpresenter" target="_top">Sign out</a>';
-    if (!m.hostAuthenticated) {
-      return '<section class="stage entrance host-entry"><div class="form-panel"><p class="eyebrow">Organiser access</p><h1 class="title">Presenter desk.</h1>'+
-        (m.signedIn?'<p class="lead">This account does not have presenter access. Sign in with your authorised organiser email.</p><div class="actions"><a class="btn primary" href="/signout-with-chatgpt?return_to=%2Fpresenter" target="_top">Switch account</a></div>':
-        '<p class="lead">Sign in with the verified email for your organiser account.</p><div class="actions"><a class="btn primary" href="'+login+'" target="_top">Sign in with '+provider+'</a></div>')+'</div></section>';
-    }
     const rooms = Array.isArray(m.rooms) ? m.rooms : [];
     const recent = rooms.length ? '<aside class="rules"><h2>Quiz rooms</h2><ul class="room-list">'+rooms.map(r=>'<li><a href="'+
       localURL(r.url||('/presenter?room='+encodeURIComponent(r.room_id||r.id)))+'">Room '+escape(r.pin)+'</a></li>').join('')+'</ul></aside>' : '';
@@ -114,7 +103,7 @@
       '<p class="lead">Set the winner policy, then share the room PIN.</p><form class="stack" data-act="create">'+
       '<label class="switch-label"><input type="checkbox" name="allow_repeat"'+(m.allowRepeat===false?'':' checked')+'>Allow repeat winners</label>'+
       '<p class="help">When enabled, a student can win more than one round prize. Everyone can earn leaderboard points.</p>'+workbookFields(m)+
-      '<p class="help">Without a workbook, this room uses the seven Studio Rush questions.</p><div><button type="submit" class="primary"'+disabled(m.busy||m.quizImport?.reading||m.quizImport?.error)+'>Create room</button></div></form><p class="help">Signed in as '+escape(m.email)+'</p>'+signOut+'</div>'+recent+'</section>';
+      '<p class="help">Without a workbook, this room uses the seven Studio Rush questions.</p><div><button type="submit" class="primary"'+disabled(m.busy||m.quizImport?.reading||m.quizImport?.error)+'>Create room</button></div></form></div>'+recent+'</section>';
   }
   function qrImage(m) {
     const src = qrSource(m.qrURL);

@@ -47,10 +47,6 @@ try {
   await host.goto(site.origin);await host.getByRole('heading',{name:'Studio Rush'}).waitFor();
   await capture('01-landing',[roles[0]]);
   await host.getByRole('link',{name:'Presenter Access'}).click();
-  await host.getByRole('link',{name:'Sign in with ChatGPT'}).waitFor();
-  await capture('02-login',[roles[0]]);
-  await host.context().addCookies([{name:'fixture_session',value:site.tokens[0],url:site.origin}]);
-  await host.reload();
   await host.locator('form[data-act=create]').waitFor();
   assert(await host.locator('[name=allow_repeat]').isChecked());
   await capture('03-create',[roles[0]]);
