@@ -1,0 +1,35 @@
+name: Production room rehearsal
+on:
+  push:
+    branches: [qa/live-250-room-timing]
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Check production release
+        run: curl --fail --silent --show-error https://studio-rush-game.vercel.app/views.js | grep -F 'Answers open in' > /dev/null
+      - name: Run one 250-player room on production
+        run: node tests/live.mjs load > "$RUNNER_TEMP/studio-rush-load.log"
+        env:
+          STUDIO_RUSH_SIZES: '250'
+          STUDIO_RUSH_REPEATS: '1'
+          STUDIO_RUSH_REPORT: ${{ runner.temp }}/studio-rush-load.json
+      - name: Summarize the rehearsal
+        if: always()
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const report=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/studio-rush-load.json'));
+          for(const c of report.cohorts)console.log(JSON.stringify({joined:c.joined, submitted:c.submitted,responses:c.responses, issues:c.issues,stages:Object.fromEntries(Object.entries(c.stages).map(([k,v])=>[k,[v.ready,v.total]]))}));
+          console.log(JSON.stringify({passed:report.passed,failure:report.failure?.message,cleanupFailures:report.cleanupFailures,latencies:report.latencies}));
+          if (!report.passed || report.cohorts[0]?.responses?.CORRECT!==249 || report.cohorts[0]?.responses?.WON!==1)process.exitCode=1;
+          JS
