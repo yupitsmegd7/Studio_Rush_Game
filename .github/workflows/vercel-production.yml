@@ -31,20 +31,17 @@ jobs:
       - run: npm run test:vercel
       - run: node tests/room-features.mjs
       - run: node tests/run-local.mjs smoke
-      - name: Report pending Vercel setup
-        if: github.ref == 'refs/heads/main' && (vars.VERCEL_ORG_ID == '' || vars.VERCEL_PROJECT_ID == '')
-        run: echo 'Production deployment is waiting for the VERCEL_ORG_ID and VERCEL_PROJECT_ID repository variables. See the Vercel section in README.md.' >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     needs: verify
-    if: github.ref == 'refs/heads/main' && vars.VERCEL_ORG_ID != '' && vars.VERCEL_PROJECT_ID != ''
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1492612010'
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
       id-token: write
     env:
-      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      VERCEL_PROJECT_ID: prj_RN2BGwTCmCmjafXrhcpvVpzFnSAZ
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,8 +55,6 @@ jobs:
       - name: Authenticate to the Studio Rush project
         uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a # v1.0.0
         with:
-          team: ${{ vars.VERCEL_ORG_ID }}
+          team: team_68zo31ADlJ3xQSHIr11pO5eY
       - name: Deploy the tested commit to production
-        run: |
-          : "${VERCEL_PROJECT_ID:?Set VERCEL_PROJECT_ID in GitHub Actions variables}"
-          vercel deploy --prod --yes
+        run: vercel deploy --prod --yes

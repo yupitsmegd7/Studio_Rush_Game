@@ -62,17 +62,17 @@ Choose **Export CSV** to download `studio-rush-winners.csv`. It contains the roo
 
 The Vercel version runs the player, presenter, projector and live event stream in a Node.js 24 function. Turso stores the game in SQLite. Approved presenters sign in with Google. The existing Sites deployment has its own database and sign-in.
 
-1. Create a Vercel project for this repository. Use the Hono framework preset, Node.js 24 and the repository root. The build command in `vercel.json` builds the game and applies versioned database migrations in production.
+1. The GitHub workflow targets the linked Vercel project `studio_rush_game` using its team and project IDs. It uses the Hono framework preset, Node.js 24 and the repository root. The build command in `vercel.json` builds the game and applies versioned database migrations in production.
 2. Connect a Turso database to that project. Choose a region close to the function. Configure the production environment variables below. Register the production callback as an authorised redirect URI for a Google OAuth **Web application**. If the Google consent screen is in testing, add the presenters as test users.
 3. In the Vercel project's **Settings → Build and Deployment → OIDC Policies**, add a **Vercel CLI** policy for GitHub Actions. Select `yupitsmegd7/Studio_Rush_Game`, the `main` branch, `.github/workflows/vercel-production.yml`, and this Vercel project. Permit the `deploy` command. The workflow exchanges its GitHub identity for a short-lived deployment token.
-4. In the GitHub repository's **Settings → Secrets and variables → Actions → Variables**, add `VERCEL_ORG_ID` (Vercel Team ID) and `VERCEL_PROJECT_ID` (Vercel Project ID). Open **Actions → Deploy Studio Rush to Vercel → Run workflow** on `main` for the first release. Subsequent pushes or merges to `main` deploy automatically. Pull requests run the game tests. Vercel's native Git trigger is disabled to prevent double deployments.
+4. After the database, Google client and deployment policy are configured, open **Actions → Deploy Studio Rush to Vercel → Run workflow** on `main` for the first release. Subsequent pushes or merges to `main` deploy automatically. Pull requests run the game tests. Vercel's native Git trigger is disabled to prevent double deployments.
 
 | Vercel production setting | Value |
 | --- | --- |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | The writable database connection from the Turso integration. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google OAuth web client registered for this game. |
 | `PRESENTER_EMAILS` | Comma-separated approved Google Workspace or Gmail addresses. |
-| `STUDIO_RUSH_ORIGIN` | The HTTPS production origin. It defaults to Vercel's generated project production URL. Register this exact origin followed by `/auth/callback` in Google. |
+| `STUDIO_RUSH_ORIGIN` | The HTTPS production origin. It defaults to Vercel's generated project production URL. Register `https://studiorushgame.vercel.app/auth/callback` in Google for the current production domain. |
 
 Visit `/healthz` to check database connectivity and schema, then `/presenter` to sign in. The daily Vercel cron visits the home page to run the same seven-day cleanup used during play.
 
