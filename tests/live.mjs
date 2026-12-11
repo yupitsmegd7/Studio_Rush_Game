@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyPersisted } from './verify-db.mjs';
 
-const publicOrigin = 'https://studio-rush-kiit.gouravduttagd7.chatgpt.site';
+const publicOrigin = 'https://studiorushgame.vercel.app';
 const origin = new URL(process.env.STUDIO_RUSH_URL || publicOrigin);
 assert(origin.origin === publicOrigin || ['localhost','127.0.0.1','[::1]'].includes(origin.hostname),
   'Use the Studio Rush production site or its local integration server.');
@@ -18,10 +18,8 @@ const mode = process.argv[2] || 'smoke';
 assert(['smoke','seven','load'].includes(mode), 'Usage: node tests/live.mjs smoke|seven|load');
 const useCheckpoints = process.argv.includes('--db-checkpoints');
 const sqlitePath=process.env.STUDIO_RUSH_DB;
-if(sqlitePath)assert(origin.origin!==publicOrigin,'A local database cannot verify deployed D1 records.');
+if(sqlitePath)assert(origin.origin!==publicOrigin,'A local database cannot verify deployed libSQL records.');
 const questions = JSON.parse(await readFile(new URL('../worker/questions.json',import.meta.url),'utf8'));
-const presenterSession = process.env.STUDIO_RUSH_PRESENTER_SESSION;
-assert(presenterSession, 'An authenticated organiser session is required.');
 const runKey = randomUUID().slice(0,8);
 const samples = [];
 const cases = [];
@@ -32,7 +30,7 @@ const cohorts=[];
 const cohortFailures=[];
 let transportAdapter=null;
 let gameFetch=globalThis.fetch;
-const host = {cookie:presenterSession};
+const host = {cookie:''};
 const q = encodeURIComponent;
 const stamp = () => performance.now();
 const wall = () => performance.timeOrigin + performance.now();
@@ -46,7 +44,7 @@ try {
     const {curlTransport}=await import('./http2-transport.mjs');
     transportAdapter=await curlTransport();gameFetch=transportAdapter.fetch;
   }
-  requireOk(await request(host,'/api/rooms'),'Authenticated presenter desk');
+  requireOk(await request(host,'/api/rooms'),'Public presenter desk');
   if (mode==='seven'||(mode==='smoke'&&origin.origin===publicOrigin)){
     await seven();
     if(mode==='smoke')await raceChecks();
@@ -272,7 +270,7 @@ async function smoke(){
       assert.equal(decoded.status,0,'QR decode: '+decoded.stderr?.slice(-300));mark('QR image decodes to join URL with the correct PIN');
     }
     for(const path of ['/','/presenter','/join','/app.js','/views.js','/styles.css']){
-      const asset=await request({},path);assert(asset.ok);assert(!asset.raw.includes(presenterSession));
+      const asset=await request({},path);assert(asset.ok);assert(!asset.raw.includes(host.cookie.split('; ').find(c=>c.startsWith('sr_h_'+room.room_id+'=')).split('=')[1]));
       for(const item of questions)assert(!asset.raw.includes(item.prompt)&&!asset.raw.includes(item.explanation),'Question bank leaked from '+path);
     }
     mark('Public screens and frontend bundles omit question bank and presenter secret');
@@ -524,7 +522,7 @@ async function seven(){
       const paths=['/','/presenter','/join','/app.js','/views.js','/styles.css'];
       const assets=await Promise.all(paths.map(path=>request({},path)));
       for(const [j,asset] of assets.entries()){
-        assert(asset.ok,'Public asset unavailable: '+paths[j]);assert(!asset.raw.includes(presenterSession),'Public credential exposure');
+        assert(asset.ok,'Public asset unavailable: '+paths[j]);assert(!asset.raw.includes(host.cookie.split('; ').find(c=>c.startsWith('sr_h_'+room.room_id+'=')).split('=')[1]),'Public credential exposure');
         for(const item of questions)assert(!asset.raw.includes(item.prompt)&&!asset.raw.includes(item.explanation),'Question bank exposed through '+paths[j]);
       }
     };

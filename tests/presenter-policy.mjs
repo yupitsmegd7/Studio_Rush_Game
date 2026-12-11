@@ -1,18 +1,21 @@
-// Worker policy at the Sites identity boundary. No network or live accounts.
 import assert from 'node:assert/strict';
-import worker from '../dist/server/index.js';
+import { startTestServer } from './sqlite-server.mjs';
 
-const env={PRESENTER_EMAILS:'first@example.test,second@example.test',PRESENTER_AUTH_MODE:'shared',PRESENTER_PASSPHRASE_DIGEST:'0'.repeat(64)};
-const desk=headers=>worker.fetch(new Request('https://studio.test/api/rooms',{headers}),env,{waitUntil(){}});
-for (const fields of [
-  {}, {'oai-authenticated-user-id':'id-alone'}, {'oai-authenticated-user-email':'first@example.test'},
-  {'oai-authenticated-user-id':'student','oai-authenticated-user-email':'else@example.test'}, {cookie:'sr_host=retired'},
-]) {
-  assert.equal((await desk(fields)).status,403);
+const site = await startTestServer();
+try {
+  const create = () => fetch(site.origin+'/api/rooms', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"allow_repeat":true}',
+  });
+  const first = await create(), second = await create();
+  assert.equal(first.status,201);
+  assert.equal(second.status,201);
+  const room = await first.json();
+  const cookie = second.headers.get('set-cookie').split(';')[0];
+  const desk = await fetch(site.origin+'/api/rooms', { headers: {cookie} });
+  assert.deepEqual((await desk.json()).rooms.map(r=>r.room_id), [(await second.json()).room_id]);
+  const state = await fetch(site.origin+'/api/state?role=host&room_id='+room.room_id, { headers: {cookie} });
+  assert.equal(state.status,403);
+  console.log('PASS independent presenters can create rooms and control their own games.');
+} finally {
+  await site.stop();
 }
-const legacy=await worker.fetch(new Request('https://studio.test/api/login',{
-  method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({passphrase:'retired'}),
-}),env,{waitUntil(){}});
-assert.equal(legacy.status,403);
-assert.equal(legacy.headers.has('set-cookie'),false);
-console.log('PASS denied incomplete identity, unrelated account and retired credentials.');

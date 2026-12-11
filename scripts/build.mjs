@@ -20,7 +20,7 @@ for(const file of (await readdir('vendor/qr')).filter(x=>x.endsWith('.js'))){
 }
 pieces.push('const qrFactories={'+qrFiles.join(',')+'},qrCache={}; function qrModule(name){name=name.replace(/^\\.\\//,"");if(!qrCache[name]){const m={exports:{}};qrFactories[name](m,qrModule);qrCache[name]=m.exports;}return qrCache[name];}');
 for(const name of ['core','state','index'])pieces.push(await read('worker/'+name+'.js'));
-await mkdir('dist/server',{recursive:true});await mkdir('dist/.openai',{recursive:true});
+await mkdir('dist/server',{recursive:true});
 await writeFile('dist/server/index.js',pieces.join('\n'));
-await cp('.openai/hosting.json','dist/.openai/hosting.json');await cp('drizzle','dist/drizzle',{recursive:true});
+await cp('drizzle','dist/drizzle',{recursive:true});
 

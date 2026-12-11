@@ -26,9 +26,12 @@ try {
 } finally {oldDb.close();}
 
 const site=await startTestServer({dbPath});
-const host='fixture_session='+site.tokens[0],co='fixture_session='+site.tokens[1];
+// Seed the host capability for the pre-existing fixture; new rooms receive one over HTTP.
+let host='sr_h_'+old.id+'='+ 'a'.repeat(64);
+site.database.prepare('INSERT INTO room_presenters VALUES (?,?)').run(old.id,createHash('sha256').update('a'.repeat(64)).digest('hex'));
 async function request(path,body,cookie=host,method=body?'POST':'GET'){
   const r=await fetch(site.origin+'/api/'+path,{method,headers:{cookie,...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+  if(path==='rooms' && method==='POST' && r.status===201)host += '; '+r.headers.getSetCookie()[0].split(';')[0];
   return {status:r.status,body:r.headers.get('content-type').includes('json')?await r.json():await r.text(),cookie:r.headers.getSetCookie()[0]?.split(';')[0]};
 }
 function data(r){assert.ok(r.status<300,JSON.stringify(r));return r.body;}
@@ -50,7 +53,7 @@ try {
   assert.equal(legacy.question_count,7);assert.equal(legacy.status,'QUESTION_LOCKED');assert.equal(legacy.me.submission,'WON');
   assert.equal(legacy.leaderboard[0].correct,1);
   await act(old.id,'reveal');assert.equal((await state(old.id)).winner.response_time_ms,80);
-  await act(old.id,'end',co);
+  await act(old.id,'end');
   const exported=data(await request('export?room_id='+old.id));
   assert(exported.includes(old.pid)&&exported.includes('distributed')&&exported.includes('codex-review'));
   assert.deepEqual(site.database.prepare('PRAGMA foreign_key_check').all(),[]);
@@ -66,7 +69,7 @@ try {
   assert.equal((await replace([q(1)],a.cookie)).status,403);
   assert.equal((await replace([{...q(1),options:['Sun','','Earth','Mars']}])).status,400);
   assert.equal((await state(id)).question_count,9);
-  data(await replace(imported,co));
+  data(await replace(imported));
   assert.deepEqual((await state(id)).leaderboard.map(p=>[p.place,p.correct]),[[1,0],[1,0]]);
   await act(id,'start');
   view=await state(id);
@@ -88,7 +91,7 @@ try {
     site.database.prepare('UPDATE submissions SET accepted_at=? WHERE round_id=?').run(win.accepted_at,view.round_id);
     assert.deepEqual((await state(id)).leaderboard.map(p=>p.place),[1,1]);
   } finally {site.database.exec('ROLLBACK');}
-  await act(id,'pause',co);await act(id,'resume');
+  await act(id,'pause');await act(id,'resume');
   await sleep(8);
   site.database.prepare('UPDATE rounds SET deadline_at=? WHERE id=?').run(Date.now()-1,view.round_id);
   await act(id,'reveal');
@@ -107,7 +110,7 @@ try {
   data(await submit(id,view.round_id,3,a));
   const forged=await request('action',{action:'end',room_id:id,round_id:view.round_id,state_version:view.state_version},a.cookie);
   assert.equal(forged.status,403);
-  await act(id,'end',co);await act(id,'end');
+  await act(id,'end');await act(id,'end');
   const ended=await state(id,b.cookie);
   assert.equal(ended.status,'FINAL_RESULTS');assert.equal(ended.results.length,9);
   assert.deepEqual(ended.leaderboard.map(p=>[p.name,p.place,p.correct]),[['Aarav',1,2],['Mira',2,1]]);

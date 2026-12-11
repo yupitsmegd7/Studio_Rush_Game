@@ -4,8 +4,8 @@
  const room=u.searchParams.get('room'),page=location.pathname,role=page==='/presenter'?'host':page==='/projector'?'projector':'player';
  const sessionGet=k=>{try{return sessionStorage.getItem(k);}catch{return null;}};
  const sessionPut=(k,v)=>{try{if(v==null)sessionStorage.removeItem(k);else sessionStorage.setItem(k,v);}catch{}};
- const model={page:room?'room':page==='/presenter'?'presenter':page==='/join'?'join':'landing',role,room,hostAuthenticated:false,googleAuth:document.documentElement.dataset.presenterAuth==='google',pin:u.searchParams.get('pin')||'',avatar:0,nickname:'',rooms:[],connected:true,busy:false,audioEnabled:false,state:null,notice:''};
- const messages={PRESENTER_REQUIRED:'Sign in with the organiser account to open presenter controls.',INVALID_PIN:'Enter the six-digit room PIN.',ROOM_NOT_FOUND:'That room has expired or the PIN is incorrect.',INVALID_NICKNAME:'Use 1–22 letters, numbers, spaces, apostrophes, dots or hyphens. Start with a letter or number.',NAME_TAKEN:'That nickname is taken. Try another.',JOIN_CLOSED:'The presenter has already started this game.',STATE_CHANGED:'The room just changed. Check the current controls.',ROUND_CLOSED:'This round has closed.',ALREADY_SUBMITTED:'Your first answer is already recorded.',REPEAT_INELIGIBLE:'You already won a round. You can follow along with this room.',REMOVED:'The presenter removed this session from the room.',ROOM_ACCESS_REQUIRED:'This browser needs a valid room session. Join from the event PIN or reopen the projector link.',LOBBY_CLOSED:'The lobby has closed.',INVALID_TRANSITION:'That action is unavailable in the current phase.',NETWORK:'Connection interrupted. Reconnecting…'};
+ const model={page:room?'room':page==='/presenter'?'presenter':page==='/join'?'join':'landing',role,room,pin:u.searchParams.get('pin')||'',avatar:0,nickname:'',rooms:[],connected:true,busy:false,audioEnabled:false,state:null,notice:''};
+ const messages={INVALID_PIN:'Enter the six-digit room PIN.',ROOM_NOT_FOUND:'That room has expired or the PIN is incorrect.',INVALID_NICKNAME:'Use 1–22 letters, numbers, spaces, apostrophes, dots or hyphens. Start with a letter or number.',NAME_TAKEN:'That nickname is taken. Try another.',JOIN_CLOSED:'The presenter has already started this game.',STATE_CHANGED:'The room just changed. Check the current controls.',ROUND_CLOSED:'This round has closed.',ALREADY_SUBMITTED:'Your first answer is already recorded.',REPEAT_INELIGIBLE:'You already won a round. You can follow along with this room.',REMOVED:'The presenter removed this session from the room.',ROOM_ACCESS_REQUIRED:'This browser needs a valid room session. Join from the event PIN or reopen the projector link.',LOBBY_CLOSED:'The lobby has closed.',INVALID_TRANSITION:'That action is unavailable in the current phase.',NETWORK:'Connection interrupted. Reconnecting…'};
  let source,timer,pollTimer,retry=0,failures=0,netEpoch=0,polling=false,audioCtx,anchor=null,uncertainty=Infinity,modalOpen=false;
  const label=e=>messages[e?.code]||e?.message||'Please try again.';
  function announce(s){notice.textContent=s;notice.className=s?'banner live-notice':'';}
@@ -35,7 +35,7 @@
  async function api(path,body,method,timeout=12000){
    const r=await fetch('/api/'+path,{method:method||(body===undefined?'GET':'POST'),credentials:'same-origin',cache:'no-store',
      headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
-   const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.detail||messages[d.error]||'The request could not be completed.'),{code:d.error,status:r.status,signedIn:d.signed_in===true});return d;
+   const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.detail||messages[d.error]||'The request could not be completed.'),{code:d.error,status:r.status});return d;
  }
  const serverTime=()=>anchor===null?Date.now():anchor.time+performance.now()-anchor.perf;
  function calibrate(server,begin,end){const half=(end-begin)/2;if(!anchor||end-anchor.perf>15000||half<=uncertainty+3){anchor={time:server+half,perf:end};uncertainty=half;}}
@@ -81,7 +81,7 @@
  function netError(e){
    if(e?.status===403||e?.status===404){
      source?.close();clearTimeout(timer);clearTimeout(pollTimer);++netEpoch;model.connected=false;model.busy=false;model.submitting=false;
-     if(e.code==='PRESENTER_REQUIRED'||role==='host'&&e.code==='ROOM_ACCESS_REQUIRED'){location.replace('/presenter');return;}
+     if(role==='host'&&e.code==='ROOM_ACCESS_REQUIRED'){location.replace('/presenter');return;}
      root.innerHTML=window.renderView({...model,page:'error',errorMessage:label(e)});announce('');return true;
    }
    model.connected=false;announce(messages.NETWORK);return false;
@@ -176,7 +176,7 @@
   if(room){
     if(role==='projector'){model.projectorToken=location.hash.slice(1)||sessionGet('sr-projector:'+room)||'';if(location.hash){sessionPut('sr-projector:'+room,model.projectorToken);history.replaceState(null,'',location.pathname+location.search);}}
     draw();await connect();
-  }else if(model.page==='presenter'){model.loadingAuth=true;draw();try{const d=await api('rooms');model.hostAuthenticated=true;model.rooms=d.rooms;model.email=d.email;}catch(e){model.signedIn=e.signedIn;if(e.status!==403)announce(label(e));}model.loadingAuth=false;draw();}
+  }else if(model.page==='presenter'){draw();try{model.rooms=(await api('rooms')).rooms;}catch(e){announce(label(e));}draw();}
   else draw();
  }
  window.addEventListener('online',()=>{if(room)connect();});window.addEventListener('offline',()=>{if(room)netError();});

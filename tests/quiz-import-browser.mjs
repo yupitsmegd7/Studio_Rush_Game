@@ -7,9 +7,8 @@ const {chromium}=createRequire(import.meta.url)('playwright');
 const browser=await chromium.launch({executablePath:process.env.STUDIO_RUSH_BROWSER_EXECUTABLE||undefined});
 const site=await startTestServer();
 const errors=[];
-async function page(profile,viewport) {
+async function page(viewport) {
   const context=await browser.newContext({viewport});
-  if(profile!==undefined)await context.addCookies([{name:'fixture_session',value:site.tokens[profile],url:site.origin}]);
   const p=await context.newPage();
   p.on('pageerror',err=>errors.push(err.message));
   return p;
@@ -25,7 +24,8 @@ async function standings(p,names,scores) {
 }
 const fileType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 try {
-  const [host,co,mira,aarav,screen]=await Promise.all([page(0),page(1),page(undefined,{width:375,height:740}),page(),page()]);
+  const [host,mira,aarav,screen]=await Promise.all([page(),page({width:375,height:740}),page(),page()]);
+  const co=await host.context().newPage();
   await host.goto(site.origin+'/presenter');
   const ready=host.waitForEvent('download');await host.getByRole('link',{name:'Download Excel template'}).click();
   const template=await readFile(await (await ready).path());
