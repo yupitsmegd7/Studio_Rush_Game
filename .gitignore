@@ -226,7 +226,7 @@ __marimo__/
 site.tar.gz
 node_modules/
 browser-evidence-*/
-
-# Vercel linking and local environment files
-.vercel/
+/public/
+/.vercel/
+# Local environment overrides
 .env.*

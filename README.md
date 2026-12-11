@@ -60,7 +60,7 @@ Choose **Export CSV** to download `studio-rush-winners.csv`. It contains the roo
 
 ## Deploy to Vercel from GitHub Actions
 
-The Vercel version runs the player, presenter, projector and live event stream in a Node.js 24 function. Turso stores the game in SQLite. Approved presenters sign in with Google. The existing Sites deployment has its own database and sign-in.
+The Vercel version runs the player, presenter, projector and live event stream in a Node.js 24 function. Turso stores the game in SQLite. Approved presenters sign in with Google. The existing Sites deployment has its own database and sign-in. The previous Vercel configuration that shared those rooms is recorded in [the shared-room release](https://github.com/yupitsmegd7/Studio_Rush_Game/commit/c45f2a53a8e13e4bf5bc54251348a62e73cbf5bb).
 
 1. The GitHub workflow targets the linked Vercel project `studio_rush_game` using its team and project IDs. It uses the Hono framework preset, Node.js 24 and the repository root. The build command in `vercel.json` builds the game and applies versioned database migrations in production.
 2. Connect a Turso database to that project. Choose a region close to the function. Configure the production environment variables below. Register the production callback as an authorised redirect URI for a Google OAuth **Web application**. If the Google consent screen is in testing, add the presenters as test users.
