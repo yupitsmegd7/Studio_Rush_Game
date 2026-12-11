@@ -5,5 +5,8 @@
   "scripts": {
     "build": "bash scripts/build.sh",
     "validate": "node scripts/validate-artifact.mjs"
+  },
+  "dependencies": {
+    "read-excel-file": "9.3.26"
   }
 }

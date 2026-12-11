@@ -387,3 +387,25 @@ dialog .actions { gap: .6rem; }
   .progress i,.winner-badge i { background: Highlight; }
   .switch-label input:checked::before { border-color: ButtonText; color: ButtonText; }
 }
+
+.workbook-fields { display: grid; gap: .45rem; }
+.workbook-fields a { text-decoration: underline; text-underline-offset: .15em; }
+.workbook-fields input[type=file] { font: inherit; max-width: 100%; width: 100%; min-width: 0; }
+.workbook-fields .text-button { justify-self: start; }
+.import-status { font-size: .92rem; overflow-wrap: anywhere; }
+.lobby-import { margin-top: 1.2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.lobby-import button[type=submit] { justify-self: start; }
+.leaderboard { margin: 1.5rem 0; }
+.leaderboard h2,.round-results-title { font-size: 1.35rem; letter-spacing: -.025em; }
+.leaderboard .help { margin: .35rem 0 .85rem; }
+.board-scroll { max-height: min(26rem,65vh); overflow: auto; }
+.leaderboard table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.leaderboard th,.leaderboard td { padding: .55rem .7rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.leaderboard thead th { position: sticky; top: 0; background: var(--surface); color: var(--muted); font-size: .875rem; }
+.leaderboard tbody th { font-weight: 500; }
+.leaderboard tr>:first-child { width: 4rem; }
+.leaderboard tr>:last-child { text-align: right; }
+.leaderboard .your-rank { color: var(--live); }
+.presence { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; border: 1px solid var(--quiet); margin-right: .65rem; }
+.presence.online { background: var(--live); border-color: var(--live); }
+.round-results-title { margin: 1.3rem 0 .6rem; }

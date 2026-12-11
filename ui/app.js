@@ -10,7 +10,7 @@
  const label=e=>messages[e?.code]||e?.message||'Please try again.';
  function announce(s){notice.textContent=s;notice.className=s?'banner live-notice':'';}
  function draw(){
-   const focused=document.activeElement?.id;
+   const focused=document.activeElement?.id,boardScroll=root.querySelector('.board-scroll')?.scrollTop;
    let display=model;const state=model.state;
    if(role==='player'&&state?.round_id){
      const lastChoice=sessionGet('sr-selection:'+room+':'+state.round_id);
@@ -20,6 +20,7 @@
      const entries=state.participants,offset=18*Math.floor(serverTime()/7000)%entries.length;display={...model,state:{...state,participants:entries.concat(entries).slice(offset,offset+18)}};
    }
    root.innerHTML=window.renderView(display);
+   if(boardScroll && root.querySelector('.board-scroll'))root.querySelector('.board-scroll').scrollTop=boardScroll;
    if(focused)document.getElementById(focused)?.focus({preventScroll:true});
    const badge=document.querySelector('[data-act="audio"]');if(badge)badge.setAttribute('aria-pressed',String(model.audioEnabled));
    tick();
@@ -34,7 +35,7 @@
  async function api(path,body,method,timeout=12000){
    const r=await fetch('/api/'+path,{method:method||(body===undefined?'GET':'POST'),credentials:'same-origin',cache:'no-store',
      headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
-   const d=await r.json();if(!r.ok)throw Object.assign(new Error(messages[d.error]||'The request could not be completed.'),{code:d.error,status:r.status,signedIn:d.signed_in===true});return d;
+   const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.detail||messages[d.error]||'The request could not be completed.'),{code:d.error,status:r.status,signedIn:d.signed_in===true});return d;
  }
  const serverTime=()=>anchor===null?Date.now():anchor.time+performance.now()-anchor.perf;
  function calibrate(server,begin,end){const half=(end-begin)/2;if(!anchor||end-anchor.perf>15000||half<=uncertainty+3){anchor={time:server+half,perf:end};uncertainty=half;}}
@@ -50,15 +51,16 @@
    const isCount=s.status==='COUNTDOWN',target=isCount?s.opened_at:s.deadline_at;if(!target)return;
    const ms=Math.max(0,target-serverTime()),sec=Math.ceil(ms/1000);
    const node=document.querySelector('#timer');
-   if(node&&['COUNTDOWN','QUESTION_OPEN'].includes(s.status))node.textContent=isCount?String(sec):String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
-   const progress=document.querySelector('#timebar');if(progress)progress.style.transform='scaleX('+Math.min(1,ms/(isCount?3000:30000))+')';
-   if(isCount&&lastCount!==sec&&sec>0){lastCount=sec;tone(440+70*(3-sec),.08);}
+   if(node&&['COUNTDOWN','QUESTION_OPEN'].includes(s.status))node.textContent=isCount?(Math.ceil(ms/100)/10).toFixed(1):String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
+   const progress=document.querySelector('#timebar');if(progress)progress.style.transform='scaleX('+Math.min(1,ms/(s.deadline_at-s.opened_at))+')';
+   if(isCount&&lastCount===undefined&&ms>0){lastCount=true;tone(580,.08);}
    if(!ms&&s.status==='QUESTION_OPEN')for(const tile of document.querySelectorAll('[data-act="answer"]'))tile.disabled=true;
  }
  function accept(s){
    const prev=model.state;if(prev&&s.state_version<prev.state_version)return;
    if(!anchor)anchor={time:s.server_now,perf:performance.now()};
-   const visibleChange=!prev||s.state_version!==prev.state_version||s.connected_count!==prev.connected_count||s.me?.submission!==prev.me?.submission||!model.connected;
+   const visibleChange=!prev||s.state_version!==prev.state_version||s.connected_count!==prev.connected_count||
+     (s.leaderboard||[]).some((p,i)=>p.online!==prev.leaderboard?.[i]?.online)||s.me?.submission!==prev.me?.submission||!model.connected;
    model.state=s;model.connected=true;model.busy=sending;
    model.joinURL=location.origin+'/join?pin='+s.pin;
    model.qrURL='/qr.svg?pin='+s.pin;
@@ -68,6 +70,7 @@
    model.submitting=!!pending()&&s.status==='QUESTION_OPEN';model.pendingAnswer=model.submitting?pending()?.answer:undefined;
    if(prev?.status!==s.status){
      lastCount=undefined;announce('');modalOpen=false;
+     if(prev?.status==='LOBBY'&&s.status!=='LOBBY')model.quizImport=null;
      if(s.status==='WINNER_REVEAL'&&s.winner){[440,554.4,659.3,880].forEach((f,i)=>tone(f,.18,.12*i));}
    }
    if(visibleChange&&!modalOpen)draw();
@@ -122,31 +125,49 @@
      const end=v=>{d.close();d.remove();modalOpen=false;resolve(v);};ok.onclick=()=>end(true);cancel.onclick=()=>end(false);d.oncancel=e=>{e.preventDefault();end(false);};
    });
  }
+ document.addEventListener('change',async ev=>{
+   if(ev.target.name==='allow_repeat'){model.allowRepeat=ev.target.checked;return;}
+   if(role!=='host'||ev.target.name!=='workbook')return;
+   const file=ev.target.files[0];if(!file)return;
+   const selection={name:file.name,reading:true};model.quizImport=selection;draw();
+   try{selection.questions=await readQuizWorkbook(file);}
+   catch(e){selection.error=e.message;}
+   finally{selection.reading=false;if(model.quizImport===selection)draw();}
+ });
  document.addEventListener('submit',async ev=>{
-   const f=ev.target,act=f.dataset.act;if(!['join','create'].includes(act))return;
+   const f=ev.target,act=f.dataset.act;if(!['join','create','import'].includes(act))return;
    ev.preventDefault();if(f.dataset.pending)return;f.dataset.pending='1';const vals=new FormData(f);const submit=f.querySelector('[type="submit"]');if(submit)submit.disabled=true;
    try{
      if(act==='join'){const pin=String(vals.get('pin')||model.pin).trim();if(!vals.has('nickname')){location.assign('/join?pin='+encodeURIComponent(pin));return;}
        const d=await api('join',{pin,nickname:String(vals.get('nickname')||''),avatar:Number(vals.get('avatar')||model.avatar||0)});location.assign('/play?room='+d.room_id);}
-     if(act==='create'){const d=await api('rooms',{allow_repeat:vals.has('allow_repeat')});location.assign('/presenter?room='+d.room_id);}
+     if(act==='create'||act==='import'){
+       const imp=model.quizImport;if(imp&&!imp.questions)return;
+       if(act==='create'){const d=await api('rooms',{allow_repeat:vals.has('allow_repeat'),questions:imp?.questions});location.assign('/presenter?room='+d.room_id);}
+       else if(imp&&model.state?.status==='LOBBY'){
+         await api('questions',{room_id:room,state_version:model.state.state_version,questions:imp.questions},'PUT');
+         model.quizImport=null;await sync();draw();announce(countQuestions(imp.questions.length));
+       }
+     }
    }catch(e){announce(label(e));}finally{delete f.dataset.pending;if(submit)submit.disabled=false;}
  });
+ function countQuestions(count){return count+' question'+(count===1?'':'s')+' ready in this room.';}
  document.addEventListener('click',async ev=>{
    const b=ev.target.closest('[data-act]');if(!b||b.tagName==='FORM'||b.disabled)return;const act=b.dataset.act;
    if(act==='audio'){try{audioCtx??=new (window.AudioContext||window.webkitAudioContext)();await audioCtx.resume();model.audioEnabled=!model.audioEnabled;tone(440,.11);draw();}catch{announce('Audio is unavailable in this browser.');}return;}
    if(act==='copy'){try{await navigator.clipboard.writeText(model.joinURL);announce('Join link copied.');}catch{announce(model.joinURL);}return;}
+   if(act==='clear-workbook'){model.quizImport=null;draw();return;}
    if(act==='answer'){const s=model.state;if(s?.status==='QUESTION_OPEN'&&!pending()&&!s.me?.submission&&serverTime()<=s.deadline_at){const p={room_id:room,round_id:s.round_id,answer:Number(b.dataset.index),idempotency_key:crypto.randomUUID()};sessionPut(pendingKey(),JSON.stringify(p));await sendAnswer(p);}return;}
    if(act==='avatar'&&role==='player'&&room){try{await api('avatar',{room_id:room,avatar:Number(b.dataset.index)});await sync();}catch(e){announce(label(e));}return;}
    if(role!=='host'||!room||model.busy||!model.state)return;
    const state=model.state;
+   if(act==='end'&&!(await dialog('End this room?','All players will see the final standings. Answers already received will count. This room cannot resume.','End room')))return;
    if(act==='void'&&!(await dialog('Void this round?','Its winner and submissions will be removed from the official results. You can rerun the same question.','Void round')))return;
    if(act==='skip'&&!(await dialog('Finish this void round?','It will appear as void in the final results.','Confirm')))return;
    if(act==='kick'&&!(await dialog('Remove this participant?','This nickname and session will lose access to the room.','Remove participant')))return;
    model.busy=true;
    try{
      if(act==='kick')await api('kick',{room_id:room,participant_id:b.dataset.id});
-     else if(act==='distribute')await api('distribute',{room_id:room,round_number:Number(b.dataset.round),distributed:b.dataset.distributed==='true'});
-     else if(['start','pause','resume','reveal','explain','next','void','rerun','skip'].includes(act))await api('action',{room_id:room,round_id:state.round_id,state_version:state.state_version,action:act});
+     else if(['start','pause','resume','reveal','explain','next','void','rerun','skip','end'].includes(act))await api('action',{room_id:room,round_id:state.round_id,state_version:state.state_version,action:act});
      else return;
      await sync();announce('');
    }catch(e){announce(label(e));try{await sync();}catch{}}finally{model.busy=false;}

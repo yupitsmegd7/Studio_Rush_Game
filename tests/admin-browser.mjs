@@ -16,7 +16,7 @@ async function session(profile) {
   page.setDefaultTimeout(12000);
   return page;
 }
-async function phase(page,status) { await page.locator('.phase-'+status.toLowerCase()).waitFor(); }
+async function phase(page,status) { await page.locator('.phase-'+status.toLowerCase()).waitFor({timeout:status==='question_locked'?38000:12000}); }
 async function desk(page) { await page.goto(site.origin+'/presenter'); }
 async function csv(page) {
   const downloaded=page.waitForEvent('download');
@@ -53,18 +53,11 @@ try {
     for (const path of ['action','distribute','rooms','kick']) {
       assert.equal((await page.request.post(site.origin+'/api/'+path,{data:{room_id:rid}})).status(),403);
     }
+    assert.equal((await page.request.put(site.origin+'/api/questions',{data:{room_id:rid}})).status(),403);
   }
   for(let n=0;n<7;n++) {
     const host=n%2?second:first, co=n%2?first:second;
     await button(host,n?'Start next round':'Start round 1').click();
-    if(n===0) {
-      await phase(host,'countdown');
-      await button(host,'Pause round').click();
-      await phase(co,'paused');
-      await co.reload();
-      await phase(co,'paused');
-      await button(co,'Resume round').click();
-    }
     await Promise.all([phase(host,'question_open'),phase(co,'question_open'),phase(player,'question_open')]);
     if(n===1) {
       await button(host,'Pause round').click();
@@ -72,8 +65,9 @@ try {
       const getState=async()=> (await co.request.get(site.origin+'/api/state?role=host&room_id='+rid)).json();
       const stopped=await getState();
       assert.equal(stopped.status,'PAUSED');
-      const denied=await player.request.post(site.origin+'/api/submit',{data:{room_id:rid,round_id:stopped.round_id,answer:bank[n].correct,idempotency_key:crypto.randomUUID()}});
-      assert.equal(denied.status(),409);
+      const denied=await player.evaluate(async packet=>(await fetch('/api/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(packet)})).status,
+        {room_id:rid,round_id:stopped.round_id,answer:bank[n].correct,idempotency_key:crypto.randomUUID()});
+      assert.equal(denied,409);
       await phase(co,'paused');
       await button(co,'Resume round').click();
       await phase(player,'question_open');
@@ -92,18 +86,14 @@ try {
     if(n<6) await Promise.all([phase(first,'next_round'),phase(second,'next_round')]);
   }
   await Promise.all([phase(first,'final_results'),phase(second,'final_results')]);
-  const toggle=page=>page.locator('[data-act=distribute][data-round="1"]');
-  await toggle(second).click();
-  await first.locator('[data-round="1"][data-distributed="false"]').waitFor();
+  assert.equal(await first.locator('[data-act=distribute]').count(),0);
+  assert.equal(await second.locator('.leaderboard tbody tr').first().locator('td').last().textContent(),'7');
   assert.equal(await csv(first),await csv(second));
   const rows=(await csv(second)).trim().split(/\r?\n/);
   assert.equal(rows.length,8);
-  assert(rows[1].includes('distributed') && rows[1].includes('QA Student'));
-  await toggle(first).click();
-  await second.locator('[data-round="1"][data-distributed="true"]').waitFor();
-  assert((await csv(second)).includes('pending'));
+  assert(rows[1].includes('QA Student'));
   assert.equal(site.database.prepare('SELECT count(*) AS n FROM rounds WHERE room_id=? AND winner_id IS NOT NULL').get(rid).n,7);
-  console.log('PASS two separate presenter sessions, cross-room control, anonymous play, pause in countdown and open question, seven wins, reveal, export and shared distribution updates.');
+  console.log('PASS two separate presenters, cross-room control, anonymous play, pause/resume, seven wins, standings, reveal and CSV export.');
 } finally {
   await browser.close();
   await site.stop();

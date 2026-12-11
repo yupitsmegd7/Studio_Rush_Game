@@ -1,8 +1,9 @@
 const BASE={'x-content-type-options':'nosniff','referrer-policy':'no-referrer','cache-control':'no-store','permissions-policy':'camera=(), microphone=(), geolocation=()','strict-transport-security':'max-age=31536000'};
 function json(v,code=200,h={}){return new Response(JSON.stringify(v),{status:code,headers:{...BASE,'content-type':'application/json;charset=utf-8',...h}});}
 const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com";
-function shell(){
- return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101112"><meta name="robots" content="noindex"><meta name="description" content="Live quiz rooms for the OpenAI Student Collective at KIIT."><title>studio.rush · Live quiz</title><link rel="icon" href="/brand.png?v=studio"><link rel="stylesheet" href="/styles.css"><script defer src="/views.js"></script><script defer src="/app.js"></script></head><body><div id="app" aria-live="off"></div><div id="notice" role="status" aria-live="polite"></div><noscript>Enable JavaScript to join Studio Rush.</noscript></body></html>',{headers:{...BASE,'content-type':'text/html;charset=utf-8','content-security-policy':CSP}});
+function shell(presenter){
+ const importer=presenter?'<script defer src="/read-excel-file.js"></script><script defer src="/quiz-import.js"></script>':'';
+ return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101112"><meta name="robots" content="noindex"><meta name="description" content="Live quiz rooms for the OpenAI Student Collective at KIIT."><title>studio.rush · Live quiz</title><link rel="icon" href="/brand.png?v=studio"><link rel="stylesheet" href="/styles.css">'+importer+'<script defer src="/views.js"></script><script defer src="/app.js"></script></head><body><div id="app" aria-live="off"></div><div id="notice" role="status" aria-live="polite"></div><noscript>Enable JavaScript to join Studio Rush.</noscript></body></html>',{headers:{...BASE,'content-type':'text/html;charset=utf-8','content-security-policy':CSP}});
 }
 function qrSVG(text){
   const QR=qrModule('index'),code=new QR(0,0);code.addData(text);code.make();
@@ -26,9 +27,10 @@ async function route(req,env,ctx) {
  if(url.protocol==='http:'&&!['localhost','127.0.0.1'].includes(url.hostname))return Response.redirect('https://'+url.host+url.pathname+url.search,308);
  if(env.DB&&Date.now()>nextClean){nextClean=Date.now()+3600000;ctx.waitUntil(clean(env.DB).catch(()=>{nextClean=0;}));}
  if(method==='GET'){
-  if(['/','/presenter','/projector','/join','/play'].includes(path))return shell();
+  if(['/','/presenter','/projector','/join','/play'].includes(path))return shell(path==='/presenter');
   if(path==='/brand.png')return new Response(Uint8Array.from(atob(BRAND),x=>x.charCodeAt(0)),{headers:{...BASE,'content-type':'image/png','cache-control':'public,max-age=86400'}});
-  if(path==='/styles.css'||path==='/views.js'||path==='/app.js')return new Response(ASSETS[path],{headers:{...BASE,'content-type':path.endsWith('.css')?'text/css;charset=utf-8':'application/javascript;charset=utf-8'}});
+  if(Object.hasOwn(ASSETS,path))return new Response(ASSETS[path],{headers:{...BASE,'content-type':path.endsWith('.css')?'text/css;charset=utf-8':'application/javascript;charset=utf-8'}});
+  if(path==='/studio-rush-template.xlsx')return new Response(Uint8Array.from(atob(QUIZ_TEMPLATE),ch=>ch.charCodeAt(0)),{headers:{...BASE,'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':'attachment; filename="studio-rush-template.xlsx"'}});
   if(path==='/qr.svg'){
    const pin=url.searchParams.get('pin');if(!/^\d{6}$/.test(pin||''))fail(400,'INVALID_PIN');
    return new Response(qrSVG(url.origin+'/join?pin='+pin),{headers:{...BASE,'content-type':'image/svg+xml','content-security-policy':"default-src 'none'"}});
@@ -62,8 +64,10 @@ async function route(req,env,ctx) {
   if(!await bind(db,"SELECT id FROM rooms WHERE id=? AND phase='FINAL_RESULTS' AND expires_at>"+NOW,room).first())fail(409,'FINAL_RESULTS_REQUIRED');
   return new Response(exportCSV(await results(db,room)),{headers:{...BASE,'content-type':'text/csv;charset=utf-8','content-disposition':'attachment; filename="studio-rush-winners.csv"'}});
  }
- const b=await jsonBody(req);
+ const imports=(path==='/api/rooms'&&method==='POST')||(path==='/api/questions'&&method==='PUT');
+ const b=await jsonBody(req,imports?2*1024*1024:4096);
  if(path==='/api/rooms'&&method==='POST')return newRoom(env,b);
+ if(path==='/api/questions'&&method==='PUT')return replaceQuestions(db,b);
  const room=checkedID(b.room_id);
  if(path==='/api/action'&&method==='POST')return action(env,b);
  if(path==='/api/rooms'&&method==='DELETE'){
@@ -75,7 +79,7 @@ async function route(req,env,ctx) {
   if(!r.meta.changes)fail(409,'LOBBY_CLOSED');return json({ok:true});
  }
  if(path==='/api/distribute'&&method==='POST'){
-  if(typeof b.distributed!=='boolean'||!Number.isInteger(b.round_number)||b.round_number<1||b.round_number>7)fail(400,'INVALID_DISTRIBUTION');
+  if(typeof b.distributed!=='boolean'||!Number.isInteger(b.round_number)||b.round_number<1||b.round_number>MAX_QUIZ_QUESTIONS)fail(400,'INVALID_DISTRIBUTION');
   const guard="EXISTS(SELECT 1 FROM rooms WHERE id=? AND phase='FINAL_RESULTS' AND expires_at>"+NOW+")";
   const [r]=await db.batch([bind(db,'UPDATE rounds SET distributed=? WHERE room_id=? AND number=? AND winner_id IS NOT NULL AND '+guard,+b.distributed,room,b.round_number,room),
     bind(db,"UPDATE rooms SET revision=revision+1 WHERE id=? AND phase='FINAL_RESULTS' AND changes()>0",room)]);
@@ -86,7 +90,7 @@ async function route(req,env,ctx) {
 export default {
  async fetch(req,env,ctx){
    const begin=performance.now();let response;
-   try{response=await route(req,env,ctx);}catch(e){if(!e.status)console.error('Studio Rush request failed',e.message);response=json({error:e.code||'SERVICE_UNAVAILABLE'},e.status||503,dbTiming({duration:e.dbMs}));}
+   try{response=await route(req,env,ctx);}catch(e){if(!e.status)console.error('Studio Rush request failed',e.message);response=json({error:e.code||'SERVICE_UNAVAILABLE',detail:e.code==='INVALID_QUESTIONS'?e.message:undefined},e.status||503,dbTiming({duration:e.dbMs}));}
    if(new URL(req.url).pathname.startsWith('/api/'))response.headers.append('server-timing','app;dur='+(performance.now()-begin).toFixed(2));
    return response;
  },

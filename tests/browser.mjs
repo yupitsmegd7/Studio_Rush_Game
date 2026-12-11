@@ -17,7 +17,7 @@ const browser=await pw[engine].launch({
 const site=await startTestServer(), roles=[], evidence=[],errors=[];
 const names=['Jade','Indigo','Coral','Sage','Amber'].map(v=>'QA '+v);
 const button=(page,action)=>page.locator('[data-act="'+action+'"]');
-const phase=(page,name)=>page.locator('.phase-'+name.toLowerCase()).waitFor({state:'visible',timeout:12000});
+const phase=(page,name)=>page.locator('.phase-'+name.toLowerCase()).waitFor({state:'visible',timeout:name==='QUESTION_LOCKED'?38000:12000});
 async function open(role,w,h,device) {
   const emulate=device?{...pw.devices[device]}:{};
   // Firefox supports touch/viewport emulation but doesn't expose Playwright isMobile.
@@ -78,7 +78,7 @@ try {
   if(client){await client.send('Network.enable');await client.send('Network.emulateNetworkConditions',{offline:false,latency:350,downloadThroughput:190000,uploadThroughput:70000});}
   for(let n=1;n<=7;n++){
     await button(host,'start').click();
-    if(n===1){await openPhase('COUNTDOWN',all);await capture('06-countdown');}
+    if(n===1&&await host.locator('.phase-countdown').isVisible())await capture('06-countdown',[roles[0]]);
     await openPhase('QUESTION_OPEN',all);
     if(n===1)await capture('07-question',roles);
     if(n===2){
@@ -110,11 +110,11 @@ try {
   }
   await openPhase('FINAL_RESULTS',all);
   assert.equal(await host.locator('.results article').count(),7);await capture('16-final',roles);
-  await host.locator('[data-act=distribute][data-round="1"]').click();
-  await host.getByRole('button',{name:'Mark pending'}).waitFor();
+  assert.equal(await host.locator('[data-act=distribute]').count(),0);
+  assert.equal(await host.locator('.leaderboard tbody tr').count(),5);
   const ready=host.waitForEvent('download');await host.getByRole('link',{name:'Export CSV'}).click();
   const csv=await readFile(await (await ready).path(),'utf8');
-  assert.equal(csv.trim().split(/\r?\n/).length,8);assert(csv.includes('distributed'));
+  assert.equal(csv.trim().split(/\r?\n/).length,8);assert(csv.includes('QA '));
   assert.equal(errors.length,0,JSON.stringify(errors));
   await writeFile(join(output,'results.json'),JSON.stringify({engine,version:browser.version(),isolatedPlayers:5,passed:true,
     network:client?'Chromium 350 ms / 190000 down / 70000 up, offline and reload':'Offline and reload',evidence},null,2));

@@ -8,6 +8,8 @@ The default destination is the published Studio Rush origin. Set `STUDIO_RUSH_UR
 
 The local wrapper builds on the same HTTP suite. Build the Worker first, then run `node tests/run-local.mjs smoke` or `node tests/run-local.mjs load`. The wrapper creates a fresh private, file-backed database and a temporary presenter credential, checks room-scoped tables after cleanup, and removes the temporary database directory. Use `STUDIO_RUSH_REPORT` to retain metrics outside the checkout.
 
+`node tests/room-features.mjs` upgrades a populated v10 fixture and tests workbook validation, nine-round banks, tied scores, nonrepeat prize winners, voids and early room closure. `node tests/quiz-import-browser.mjs` downloads the actual Excel template, uploads it through the presenter desk and exercises the live leaderboard and early finish in five independent browser sessions.
+
 ## Workloads
 
 - **Smoke** runs seven presenter-led rounds with eight independent sessions. It covers incorrect retries, repeat-winner rules, a void and rerun, timeout with no winner, explanation visibility, export and manual prize distribution. A second room tests a presenter cancellation racing a submission and submissions dispatched on either side of the estimated deadline.
@@ -20,8 +22,8 @@ The local wrapper builds on the same HTTP suite. Build the Worker first, then ru
 Use the Studio Rush site's database viewer while the runner waits at each `DB_CHECKPOINT`. Select the named DB binding. Read the `rounds`, `submissions`, `receipts` and, for a cancellation, `void_history` tables. Page through results and filter locally to the exact room and round IDs printed by the runner. No access to participant session material is needed.
 
 1. Find one round row for the room and round number. Match the current round ID. Check the winning participant and winning submission against the checkpoint. A round with no winner has both winner fields empty.
-2. Count submission rows for that round. Each participant ID appears at most once. The correct-answer count is zero or one. The persisted count equals the counter on the round.
-3. In a winning round, compare the winning row's participant, submission and acceptance time against the winning fields, close timestamp and export. Check every accepted timestamp falls inside the server's open interval.
+2. Count submission rows for that round. Each participant ID appears at most once. Multiple participants can answer correctly and at most one receipt records `WON`. The persisted count equals the counter on the round.
+3. In a winning round, compare the winning participant, submission, acceptance time and response duration against the winning receipt and export. Each response duration is within the 30-second window. A paused clock excludes time spent paused.
 4. Match each accepted submission to a receipt for that participant and idempotency key. Winner duration equals the accepted timestamp minus opened timestamp. Voiding removes active submissions, clears the winner, and retains the previous winner in the audit row.
 5. Enter `verified` at that checkpoint only after checking the actual records. Omitting `--db-checkpoints` leaves hosted database verification explicitly unconfirmed. The test then cleans up the room.
 

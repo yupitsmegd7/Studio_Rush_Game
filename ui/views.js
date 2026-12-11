@@ -42,7 +42,7 @@
     if (m.page === 'room') {
       const s = m.state;
       let status = 'Connecting';
-      if (s) status = presenter?'Live':s.status==='LOBBY'?'Lobby open':s.status==='FINAL_RESULTS'?'Final results':'Round '+two(s.round_number)+' / 07';
+      if (s) status = s.status==='FINAL_RESULTS'?'Final results':presenter?'Live':s.status==='LOBBY'?'Lobby open':'Round '+two(s.round_number)+' / '+two(s.question_count);
       if (m.connected === false) status = 'Reconnecting';
       right = '<span class="pill'+(!s || m.connected===false?' offline':'')+'"><i aria-hidden="true"></i>'+status+'</span>';
     } else if (!presenter) {
@@ -65,8 +65,8 @@
   function rules(repeat) {
     const repeatRule = repeat === undefined ? 'The presenter sets whether previous winners can win again.'
       : repeat ? 'Repeat winners are allowed in this room.' : 'Each player can win a prize once in this room.';
-    return '<aside class="rules"><h2>How to play</h2><ol><li>Choose one answer in each 30-second round.</li>'+
-      '<li>The server awards the round to the first correct answer it accepts. Network latency affects acceptance order.</li>'+
+    return '<aside class="rules"><h2>How to play</h2><ol><li>After a half-second countdown, you have 30 seconds to answer once.</li>'+
+      '<li>Every correct answer earns a leaderboard point. The first eligible correct answer wins the round prize.</li>'+
       '<li>Organisers distribute prizes manually. '+repeatRule+'</li></ol></aside>';
   }
   function picker(current, inLobby) {
@@ -79,13 +79,21 @@
     const pin = String(m.pin||'');
     const ready = /^\d{6}$/.test(pin);
     const form = ready
-      ? '<p class="eyebrow">Room '+escape(pin)+'</p><h1 class="title">Pick a nickname.</h1><p class="lead">This is the name everyone will see if you win.</p>'+
+      ? '<p class="eyebrow">Room '+escape(pin)+'</p><h1 class="title">Pick a nickname.</h1><p class="lead">This name will appear on the room leaderboard.</p>'+
         '<form class="stack" data-act="join"><input type="hidden" name="pin" value="'+escape(pin)+'">'+
         '<label class="field">Nickname<input name="nickname" required maxlength="22" autocomplete="off" placeholder="Your nickname" value="'+escape(m.nickname)+'"></label>'+
         picker(m.avatar,false)+'<div class="actions"><button class="primary" type="submit"'+disabled(m.busy)+'>Join room</button><a href="/join" class="text-link">Change PIN</a></div></form>'
       : '<p class="eyebrow">Player entrance</p><h1 class="title">Join a game.</h1><p class="lead">Enter the six-digit PIN on the projector.</p>'+
         pinForm('Continue',false,pin);
     return '<section class="stage entrance"><div class="form-panel">'+form+'</div>'+rules(undefined)+'</section>';
+  }
+  function workbookFields(m) {
+    const imp=m.quizImport;
+    const summary=imp?.error || (imp?.reading?'Reading workbook…':imp?.questions?
+      imp.name+' · '+countLabel(imp.questions.length,'question')+' · First question: '+imp.questions[0].prompt:'');
+    return '<div class="workbook-fields"><label class="field">Import Excel questions<input type="file" name="workbook" accept=".xlsx" aria-describedby="workbook-help"></label>'+
+      '<p class="help" id="workbook-help">Use one row per question with four options and a correct answer. <a href="/studio-rush-template.xlsx" download>Download Excel template</a></p>'+
+      (summary?'<p class="import-status" role="status">'+escape(summary)+'</p>'+action('clear-workbook','Clear selection','text-button'):'')+'</div>';
   }
   function hostEntry(m) {
     if(m.loadingAuth)return '<section class="stage"><p class="eyebrow">Organiser access</p><h1 class="title">Opening presenter desk…</h1></section>';
@@ -99,8 +107,9 @@
       localURL(r.url||('/presenter?room='+encodeURIComponent(r.room_id||r.id)))+'">Room '+escape(r.pin)+'</a></li>').join('')+'</ul></aside>' : '';
     return '<section class="stage entrance desk-entry"><div class="form-panel"><p class="eyebrow">Presenter desk</p><h1 class="title">Create a room.</h1>'+
       '<p class="lead">Set the winner policy, then share the room PIN.</p><form class="stack" data-act="create">'+
-      '<label class="switch-label"><input type="checkbox" name="allow_repeat" checked>Allow repeat winners</label>'+
-      '<p class="help">When enabled, a student can win more than one round.</p><div><button type="submit" class="primary"'+disabled(m.busy)+'>Create room</button></div></form><p class="help">Signed in as '+escape(m.email)+' · <a href="/signout-with-chatgpt?return_to=%2Fpresenter" target="_top">Sign out</a></p></div>'+recent+'</section>';
+      '<label class="switch-label"><input type="checkbox" name="allow_repeat"'+(m.allowRepeat===false?'':' checked')+'>Allow repeat winners</label>'+
+      '<p class="help">When enabled, a student can win more than one round prize. Everyone can earn leaderboard points.</p>'+workbookFields(m)+
+      '<p class="help">Without a workbook, this room uses the seven Studio Rush questions.</p><div><button type="submit" class="primary"'+disabled(m.busy||m.quizImport?.reading||m.quizImport?.error)+'>Create room</button></div></form><p class="help">Signed in as '+escape(m.email)+' · <a href="/signout-with-chatgpt?return_to=%2Fpresenter" target="_top">Sign out</a></p></div>'+recent+'</section>';
   }
   function qrImage(m) {
     const src = qrSource(m.qrURL);
@@ -142,7 +151,8 @@
   function lobby(m,s) {
     if(m.role==='host') {
       return '<div class="panel-intro"><p class="eyebrow">Waiting lobby</p><h2>Waiting to start.</h2><p class="lead">Share the PIN or the QR code to bring players into the room.</p></div>'+
-        roster(s,'host')+'<p class="small room-policy">'+(s.allow_repeat?'Repeat winners allowed.':'One winning round per player.')+'</p>';
+        roster(s,'host')+'<p class="small room-policy">'+countLabel(s.question_count,'question')+' · '+(s.allow_repeat?'Repeat prizes allowed.':'One prize per player.')+'</p>'+
+        '<form class="stack lobby-import" data-act="import">'+workbookFields(m)+'<button class="btn secondary" type="submit"'+disabled(!m.quizImport?.questions||m.busy)+'>Replace room questions</button></form>';
     }
     if(m.role==='player') {
       const me=s.me || {};
@@ -166,11 +176,10 @@
     const q=s.question || {}, me=s.me || {};
     const player=m.role==='player',host=m.role==='host';
     const submitted=Boolean(me.submission);
-    const ineligible=me.eligible===false || (!s.allow_repeat && num(me.wins)>0);
     const waiting=m.busy || m.submitting;
     const choice=submitted ? (me.submission?.answer ?? m.displayAnswer)
       : (m.submitting ? m.pendingAnswer : undefined);
-    const blocked=waiting || submitted || ineligible || m.connected===false;
+    const blocked=waiting || submitted || m.connected===false;
     const options=Array.isArray(q.options)?q.options:[];
     const tiles=options.map((option,i)=>{
       const selected=player && choice===i;
@@ -184,24 +193,24 @@
     let feedback='';
     if(player) {
       if(submitted) feedback=me.submission==='INCORRECT'?'That answer was incorrect. You can try again next round.':'Your answer is recorded.';
-      else if(ineligible) feedback='You already won a round. You can follow the questions here.';
       else if(waiting) feedback='Waiting for server confirmation…';
+      else if(!s.allow_repeat && num(me.wins)>0) feedback='You can still earn leaderboard points after winning a prize.';
     }
     const title='<h'+(host?'2':'1')+' class="question-title">'+escape(q.prompt)+'</h'+(host?'2':'1')+'>';
     const answers='<div class="answers">'+tiles+'</div>';
-    if(host) return '<p class="eyebrow">Round '+two(s.round_number)+' of 07</p>'+title+answers+timeStrip(s,true);
+    if(host) return '<p class="eyebrow">Round '+two(s.round_number)+' of '+two(s.question_count)+'</p>'+title+answers+timeStrip(s,true);
     return timeStrip(s,false)+title+answers+(player?'<p class="feedback" role="status">'+escape(feedback)+'</p>':'');
   }
 
   function reveal(s,heading) {
     const w=s.winner;
-    if(!w) return message('Round '+two(s.round_number)+' / Result','No winner.','The timer expired before the server accepted a correct answer.',heading);
+    if(!w) return message('Round '+two(s.round_number)+' / Result','No winner.','No eligible player claimed the round prize.',heading);
     const name=w.display_name || w.name || w.winner_display_name;
     return '<section class="winner"><div class="confetti" aria-hidden="true">'+Array(8).fill('<i></i>').join('')+'</div>'+
       '<div class="winner-badge" aria-hidden="true"><i></i><i></i><i></i><i></i></div><p class="eyebrow">First correct answer</p>'+
       '<'+heading+' class="winner-name">'+escape(name)+'</'+heading+'><p class="winner-sub">Round winner</p>'+
       '<div class="result-time"><strong>'+(num(w.response_time_ms)/1000).toFixed(3)+'s</strong><span>Recorded response time</span></div>'+
-      '<p class="small reward">Prize pending organiser distribution.</p></section>';
+      '</section>';
   }
 
   function explanation(s,heading) {
@@ -212,30 +221,38 @@
       '<'+heading+'>'+escape(answer)+'</'+heading+'><p class="lead">'+escape(q.explanation ?? s.explanation)+'</p></div>';
   }
 
+  function leaderboard(s) {
+    const players=s.leaderboard || [];
+    const rows=players.map(p=>'<tr'+(p.id===s.me?.participant_id?' class="your-rank"':'')+'><td>'+num(p.place)+'</td><th scope="row">'+
+      '<span class="presence'+(p.online?' online':'')+'" aria-label="'+(p.online?'Online':'Offline')+'" title="'+(p.online?'Online':'Offline')+'"></span>'+
+      escape(p.name)+(p.id===s.me?.participant_id?' <small>(you)</small>':'')+'</th><td>'+num(p.correct)+'</td></tr>').join('');
+    return '<section class="leaderboard panel" aria-labelledby="board-title"><h2 id="board-title">Room leaderboard</h2>'+
+      '<p class="help">More correct answers rank higher. Ties go to the player who reached that score first.</p>'+
+      (rows?'<div class="board-scroll" tabindex="0" role="region" aria-label="Room standings"><table><thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Correct</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="small">Players appear here as they join.</p>')+'</section>';
+  }
   function finalResults(m,s) {
     const list=Array.isArray(s.results)?s.results:[];
     const rows=list.map((r,i)=>{
       const winner=r.winner || r;
       const name=winner.name || winner.display_name || r.winner_display_name;
       const ms=winner.response_time_ms ?? r.response_duration_ms;
-      const delivered=r.distributed===true || r.distributed===1 || r.prize_distribution_status==='distributed';
       return '<article><span class="result-round" aria-label="Round '+num(r.round_number ?? i+1)+'">'+two(r.round_number ?? i+1)+'</span>'+
         '<div class="result-name"><p class="label">'+escape(r.topic || 'Round '+(i+1))+'</p><h3>'+escape(name || (r.outcome==='VOID'?'Round voided':'No winner'))+'</h3></div>'+
-        (name?'<div class="result-detail"><strong>'+(ms==null?'':(num(ms)/1000).toFixed(3)+'s')+'</strong><span>'+(delivered?'Distributed':'Pending distribution')+'</span></div>':'')+
-        (m.role==='host' && name?'<button type="button" class="btn secondary" data-act="distribute" data-round="'+num(r.round_number ?? i+1)+'" data-distributed="'+(!delivered)+'"'+disabled(m.busy)+'>'+(delivered?'Mark pending':'Mark distributed')+'</button>':'')+'</article>';
+        (name?'<div class="result-detail"><strong>'+(ms==null?'':(num(ms)/1000).toFixed(3)+'s')+'</strong><span>Response time</span></div>':'')+'</article>';
     }).join('');
     const csv=m.role==='host' && m.csvURL?'<a class="btn primary" href="'+localURL(m.csvURL)+'" download>Export CSV</a>':'';
-    return '<div class="results-heading"><div><p class="eyebrow">Seven rounds complete</p><h1 class="title">Final results.</h1></div>'+csv+'</div>'+
-      '<div class="results">'+rows+'</div><p class="small">Organisers handle prize distribution.</p>';
+    return '<div class="results-heading"><div><p class="eyebrow">Room ended</p><h1 class="title">Final results.</h1></div>'+csv+'</div>'+
+      leaderboard(s)+(rows?'<h2 class="round-results-title">Round winners</h2><div class="results">'+rows+'</div>':'<p class="small">The room ended before the first round started.</p>');
   }
   function hostControls(m,s) {
     const options={PAUSED:['resume','Resume round'],LOBBY:['start','Start round 1'],QUESTION_LOCKED:['reveal','Reveal winner'],WINNER_REVEAL:['explain','Show explanation'],
-      ANSWER_EXPLANATION:['next',s.round_number===7?'End game and show results':'Continue'],NEXT_ROUND:['start','Start next round'],VOID:['rerun','Re-run this round']};
+      ANSWER_EXPLANATION:['next',s.round_number===s.question_count?'End game and show results':'Continue'],NEXT_ROUND:['start','Start next round'],VOID:['rerun','Re-run this round']};
     const next=options[s.status], mayVoid=['COUNTDOWN','QUESTION_OPEN','QUESTION_LOCKED','WINNER_REVEAL','ANSWER_EXPLANATION'].includes(s.status);
-    let buttons=next?action(next[0],next[1],'primary',m.busy):'';
+    let buttons=next?action(next[0],next[1],'primary',m.busy||(s.status==='LOBBY'&&!!m.quizImport)):'';
     if(['COUNTDOWN','QUESTION_OPEN'].includes(s.status)) buttons+=action('pause','Pause round','secondary',m.busy);
     if(mayVoid) buttons+=action('void','Void round','danger',m.busy);
-    if(s.status==='VOID') buttons+=action('skip',s.round_number===7?'End game':'Skip voided round','secondary',m.busy);
+    if(s.status==='VOID') buttons+=action('skip',s.round_number===s.question_count?'End game':'Skip voided round','secondary',m.busy);
+    buttons+=action('end','End room','danger',m.busy);
     return buttons?'<nav class="host-controls" aria-label="Presenter controls">'+buttons+'</nav>':'';
   }
   function message(label,title,description,heading='h1') {
@@ -255,13 +272,13 @@
   function room(m) {
     const s=m.state;
     if (!s) return '<section class="stage status-stage">'+message('Studio Rush','Connecting to the room…','')+'</section>';
-    const round='Round '+two(s.round_number)+' / 07';
+    const round='Round '+two(s.round_number)+' / '+two(s.question_count);
     const heading = m.role==='host'?'h2':'h1';
     let body;
     switch(s.status) {
       case 'LOBBY': body=lobby(m,s);break;
       case 'PAUSED': body=message(round,'Round paused.','The clock is stopped. Your answers are saved.',heading);break;
-      case 'COUNTDOWN': body='<div class="countdown-stage"><p class="eyebrow">'+round+'</p><'+heading+'>Ready to play?</'+heading+'><strong id="timer" class="countdown">'+Math.max(0,Math.ceil((num(s.opened_at)-num(s.server_now))/1000))+'</strong></div>';break;
+      case 'COUNTDOWN': body='<div class="countdown-stage"><p class="eyebrow">'+round+'</p><'+heading+'>Ready to play?</'+heading+'><strong id="timer" class="countdown">'+(Math.max(0,num(s.opened_at)-num(s.server_now))/1000).toFixed(1)+'</strong></div>';break;
       case 'QUESTION_OPEN': body=openRound(m,s);break;
       case 'QUESTION_LOCKED': body=message(round,'Round locked.','Answers are in. The presenter will reveal the winner.',heading);break;
       case 'WINNER_REVEAL': body=reveal(s,heading);break;
@@ -277,7 +294,7 @@
     } else if(m.role!=='host') {
       body+='<div class="audio-control">'+soundButton(m)+'</div>';
     }
-    return '<section class="stage phase-'+escape(s.status.toLowerCase())+'">'+body+'</section>';
+    return '<section class="stage phase-'+escape(s.status.toLowerCase())+'">'+body+(s.status==='FINAL_RESULTS'?'':leaderboard(s))+'</section>';
   }
 
   const footerLabels={

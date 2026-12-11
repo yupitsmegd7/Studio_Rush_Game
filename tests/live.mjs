@@ -169,7 +169,7 @@ async function join(room,number,tags={}) {
 }
 function queryFor(room,projector=false){return '?room_id='+q(room.room_id)+(projector?'&projector='+q(room.projector_token):'');}
 async function getState(room,session=host,projector=false){return requireOk(await request(session,'/api/state'+queryFor(room,projector)),'Authoritative state');}
-async function stateIs(room,expected,session=host,projector=false,timeout=11000) {
+async function stateIs(room,expected,session=host,projector=false,timeout=expected==='QUESTION_LOCKED'?38000:11000) {
   const end=stamp()+timeout;
   let last;
   while(stamp()<end){last=await getState(room,session,projector);if(last.status===expected)return last;await sleep(110);}
@@ -338,7 +338,7 @@ async function smoke(){
         await sleep(Math.max(0,round.deadline_at-round.server_now+180));
         assert(isRejected(await submit(room,round,players[6],answer)),'Late answer must be rejected');
       }else{
-        if(number===2){assert(isRejected(await submit(room,round,firstWinner,answer)),'Repeat winner toggle must exclude the earlier winner');}
+        if(number===2){assert.equal(value(await submit(room,round,firstWinner,answer)),'CORRECT','Previous prize winners can still score');}
         const user=players[number===2?3:number===4?4:number===5?5:number===6?6:7];
         assert.equal(value(await submit(room,round,user,answer)),'WON');winner=user.id;
       }
@@ -355,7 +355,7 @@ async function smoke(){
       await act(room,'explain');
       const explanation=await stateIs(room,'ANSWER_EXPLANATION',players[0]);
       assert(JSON.stringify(explanation).includes(questions[number-1].explanation));
-      await checkpoint(room,'smoke-'+number,round,{expected_winner_id:winner||null,expected_submissions:number===1?2:winner?1:0});
+      await checkpoint(room,'smoke-'+number,round,{expected_winner_id:winner||null,expected_submissions:number===1?3:number===2?2:winner?1:0});
       await act(room,'next');
       await stateIs(room,number===maxRounds?'FINAL_RESULTS':'NEXT_ROUND');
       earlier=round;
@@ -380,9 +380,9 @@ async function raceChecks(){
     assert((answer.ok||isRejected(answer))&&(voided.ok||isRejected(voided)));
     assert(value(answer)==='WON'||voided.ok);
     let resolved=await getState(room);
-    assert(['VOID','QUESTION_LOCKED'].includes(resolved.status));
+    assert(['VOID','QUESTION_OPEN','QUESTION_LOCKED'].includes(resolved.status));
     await checkpoint(room,'cancel-versus-answer',round,{observed_status:resolved.status,submission_result:value(answer)});
-    if(resolved.status==='QUESTION_LOCKED')await act(room,'void');
+    if(resolved.status!=='VOID')await act(room,'void');
     await act(room,'rerun');round=await stateIs(room,'QUESTION_OPEN');
     const sync=await clock(room);
     const results=await Promise.all([[-10,a],[10,b]].map(async([shift,player])=>{
@@ -400,6 +400,7 @@ async function raceChecks(){
     // Round 1 may have no winner if both deadline-boundary arrivals were late.
     await act(room,'explain');await act(room,'next');round=await opened(room);
     assert.equal(value(await submit(room,round,a,questions[1].correct)),'WON');
+    await stateIs(room,'QUESTION_LOCKED');
     await act(room,'reveal');await act(room,'explain');await act(room,'next');round=await opened(room);
     assert.equal(value(await submit(room,round,a,questions[2].correct)),'WON');
     await checkpoint(room,'repeat-on',round,{expected_winner_id:a.id,expected_submissions:1});
@@ -440,7 +441,7 @@ async function load(pass,n){
       const name=value(r)||('HTTP_'+r.code);
       statusCounts[name]=(statusCounts[name]||0)+1;
       metric(r.code?'submission_rtt':'submission_transport_failure_ms',r.ms,{...tags,participant:users[i].tags.participant,http:r.code,result:name});
-      if(!['WON','ROUND_CLOSED','INCORRECT'].includes(name))invalid.push({
+      if(!['WON','CORRECT','ROUND_CLOSED','INCORRECT'].includes(name))invalid.push({
         participant:users[i].tags.participant,http:r.code,ms:+r.ms.toFixed(2),result:name,error:r.detail||null});
     }
     const winners=out.flatMap((r,i)=>value(r)==='WON'?[{user:users[i],r}]:[]);
@@ -579,7 +580,8 @@ async function seven(){
         const keys=[randomUUID(),randomUUID()];
         const outcomes=await Promise.all(keys.map((key,j)=>submit(room,round,users[j],answer,key)));
         assert.equal(outcomes.filter(r=>value(r)==='WON').length,1,'Concurrent single winner');
-        assert(outcomes.every(r=>['WON','ROUND_CLOSED'].includes(value(r))));
+        assert(outcomes.every(r=>['WON','CORRECT'].includes(value(r))));
+        submitted=2;
         const w=outcomes.findIndex(r=>value(r)==='WON');winning=users[w];
         assert.equal(value(await submit(room,round,winning,answer,keys[w])),'WON');
       }else if(n===2){
