@@ -25,7 +25,7 @@ let nextClean=0;
 async function route(req,env,ctx) {
  const url=new URL(req.url),path=url.pathname,method=req.method;
  if(url.protocol==='http:'&&!['localhost','127.0.0.1'].includes(url.hostname))return Response.redirect('https://'+url.host+url.pathname+url.search,308);
- if(env.DB&&Date.now()>nextClean){nextClean=Date.now()+3600000;ctx.waitUntil(clean(env.DB).catch(()=>{nextClean=0;}));}
+ if(env.DB&&path==='/'&&Date.now()>nextClean){nextClean=Date.now()+3600000;ctx.waitUntil(clean(env.DB).catch(()=>{nextClean=0;}));}
  if(method==='GET'){
   if(['/','/presenter','/projector','/join','/play'].includes(path))return shell(path==='/presenter');
   if(path==='/brand.png')return new Response(Uint8Array.from(atob(BRAND),x=>x.charCodeAt(0)),{headers:{...BASE,'content-type':'image/png','cache-control':'public,max-age=86400'}});
@@ -90,6 +90,7 @@ async function route(req,env,ctx) {
  fail(404,'NOT_FOUND');
 }
 export default {
+ roomFrame(db,room){return snapshot(db,room,{role:'stream-players'});},
  async fetch(req,env,ctx){
    const begin=performance.now();let response;
    try{response=await route(req,env,ctx);}catch(e){if(!e.status)console.error('Studio Rush request failed',e.message);response=json({error:e.code||'SERVICE_UNAVAILABLE',detail:e.code==='INVALID_QUESTIONS'?e.message:undefined},e.status||503,dbTiming({duration:e.dbMs}));}

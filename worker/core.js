@@ -163,7 +163,9 @@ async function submit(req,env,b,url){
   const room=checkedID(b.room_id),rid=checkedID(b.round_id),key=checkedID(b.idempotency_key);
   if(!Number.isInteger(b.answer)||b.answer<0||b.answer>3)fail(400,'INVALID_ANSWER');
   if('participant_id' in b||'accepted_at' in b||'winner_id' in b)fail(400,'UNEXPECTED_FIELD');
-  const a=await actor(req,env,room,url,true);
+  const session=cookie(req,'sr_p_'+room);
+  if(!session)fail(403,'ROOM_ACCESS_REQUIRED');
+  const tokenHash=await hash(session);
   const query=`INSERT INTO submissions(id,room_id,round_number,round_id,participant_id,request_key,answer,is_correct,accepted_at)
     SELECT ?,v.id,v.current_number,v.round_id,p.id,?,?,CASE WHEN ?=COALESCE(q.correct,json_extract(?,'$['||(v.current_number-1)||']')) THEN 1 ELSE 0 END,${NOW}
     FROM live_rooms v JOIN participants p ON p.room_id=v.id
@@ -171,11 +173,12 @@ async function submit(req,env,b,url){
     WHERE v.id=? AND v.round_id=? AND v.status='QUESTION_OPEN' AND v.expires_at>${NOW} AND p.token_hash=? AND p.removed=0
     AND NOT EXISTS(SELECT 1 FROM receipts h WHERE h.participant_id=p.id AND h.request_key=?)
     ON CONFLICT(room_id,round_number,participant_id) DO NOTHING`;
-  const [claim,last,state]=await participantWrite(env.DB,[bind(env.DB,query,id(),key,b.answer,b.answer,DEFAULT_KEYS,room,rid,a.tokenHash,key),
-    bind(env.DB,'SELECT result,accepted_at,response_time_ms,round_id FROM receipts WHERE participant_id=? AND request_key=? AND room_id=? AND EXISTS (SELECT 1 FROM participants WHERE id=? AND removed=0)',a.pid,key,room,a.pid),
-    bind(env.DB,'SELECT status,round_id FROM live_rooms WHERE id=?',room)]);
+  const [claim,last,state]=await participantWrite(env.DB,[bind(env.DB,query,id(),key,b.answer,b.answer,DEFAULT_KEYS,room,rid,tokenHash,key),
+    bind(env.DB,'SELECT h.result,h.accepted_at,h.response_time_ms,h.round_id FROM receipts h JOIN participants p ON p.id=h.participant_id WHERE p.room_id=? AND p.token_hash=? AND p.removed=0 AND h.request_key=? AND h.room_id=?',room,tokenHash,key,room),
+    bind(env.DB,'SELECT v.status,v.round_id,p.removed FROM live_rooms v JOIN participants p ON p.room_id=v.id WHERE v.id=? AND p.token_hash=? AND v.expires_at>'+NOW,room,tokenHash)]);
   const receipt=last.results[0];if(receipt){if(receipt.round_id!==rid)fail(409,'KEY_REUSED');return json(receipt,200,dbTiming(claim.meta));}
-  const s=state.results[0];if(!s||s.round_id!==rid||s.status!=='QUESTION_OPEN')fail(409,'ROUND_CLOSED',claim.meta?.duration);
+  const s=state.results[0];if(!s||s.removed)fail(403,s?.removed?'REMOVED':'ROOM_ACCESS_REQUIRED');
+  if(s.round_id!==rid||s.status!=='QUESTION_OPEN')fail(409,'ROUND_CLOSED',claim.meta?.duration);
   fail(409,'ALREADY_SUBMITTED',claim.meta?.duration);
 }
 

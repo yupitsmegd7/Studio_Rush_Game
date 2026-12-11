@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createClient } from '@libsql/client';
 import { Hono } from 'hono';
+import { roomFeed } from '../server/room-feed.js';
 import { registerGame } from '../server/app.js';
 import { migrate } from '../server/migrations.js';
 import { gameTables, importRooms } from '../scripts/import-rooms.mjs';
@@ -84,4 +85,25 @@ test('Vercel handles account-free room creation, joins and concurrent answers on
   await assert.rejects(importRooms(target, altered), /differs from snapshot/);
   assert.equal((await target.execute("SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger'")).rows[0].n, 4);
   await Promise.all(pending);
+});
+
+test('room feed shares one encrypted frame and keeps receipts scoped to their room', async () => {
+  const room=crypto.randomUUID(), member=crypto.randomUUID();
+  const data={state:{room_id:room},players:new Map([[member,{nickname:'Private player',submission:'WON'}]])};
+  let reads=0, saved;
+  const server=roomFeed(origin,'test-secret');
+  const feed=roomFeed(origin,'test-secret',async url=>{
+    reads++;
+    const parts=url.pathname.split('/');
+    const response=await server.response(parts.at(-2),parts.at(-1),async()=>data);
+    assert.equal(response.headers.get('Vercel-CDN-Cache-Control'),'public, s-maxage=1');
+    saved=await response.arrayBuffer();
+    assert(!Buffer.from(saved).includes(Buffer.from('Private player')));
+    return new Response(saved);
+  });
+  const [first,second]=await Promise.all([feed.read(room),feed.read(room)]);
+  assert.deepEqual(first,data);assert.equal(first,second);assert.equal(reads,1);
+  assert.equal((await server.response(room,'invalid',()=>assert.fail())).status,404);
+  const swapped=roomFeed(origin,'test-secret',async()=>new Response(saved));
+  await assert.rejects(swapped.read(crypto.randomUUID()));
 });

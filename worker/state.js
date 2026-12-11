@@ -148,7 +148,13 @@ async function eventSnapshot(db,room,a,version) {
 }
 async function events(req,env,room,a){
   await touch(env.DB,room,a);
-  let initial=await eventSnapshot(env.DB,room,a),stopped=false;
+  const shared=a.role==='player'&&env.feed;
+  async function seat(frame){
+    const me=frame.players.get(a.pid);
+    if(!me)return snapshot(env.DB,room,a);
+    return {...frame.state,me};
+  }
+  let initial=shared?await seat(await shared.read(room)):await eventSnapshot(env.DB,room,a),stopped=false;
   const enc=new TextEncoder();
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const stream=new ReadableStream({
@@ -163,14 +169,17 @@ async function events(req,env,room,a){
         while(Date.now()<until&&!stopped&&!req.signal.aborted){
           const boundary=current.status==='COUNTDOWN'?current.opened_at:current.status==='QUESTION_OPEN'?current.deadline_at+1:null;
           const watchStart=['LOBBY','VOID','NEXT_ROUND','PAUSED'].includes(current.status);
-          const interval=(watchStart?200:900)+Math.random()*80;
-          await pause(boundary?Math.min(interval,Math.max(15,boundary-Date.now())):interval);
+          const interval=(shared?850:watchStart?200:900)+Math.random()*150;
+          await pause(boundary&&!shared?Math.min(interval,Math.max(15,boundary-Date.now())):interval);
           if(stopped||req.signal.aborted)break;
           if(a.pid&&Date.now()>=nextTouch){await touch(env.DB,room,a);nextTouch=Date.now()+16000+Math.random()*6000;}
-          const r=await revision(env.DB,room);
+          const frame=shared?await shared.read(room):null;
+          const r=frame?frame.state:await revision(env.DB,room);
           if(!r){controller.enqueue(enc.encode('event: denied\ndata: {}\n\n'));break;}
           if(r.state_version!==current.state_version||(boundary&&Date.now()>=boundary)||Date.now()-refreshed>=10000){
-            current=await eventSnapshot(env.DB,room,a,r.state_version);send(current);refreshed=Date.now();heartbeat=refreshed;
+            const next=frame?await seat(frame):await eventSnapshot(env.DB,room,a,r.state_version);
+            if(next.state_version<current.state_version)continue;
+            current=next;send(current);refreshed=Date.now();heartbeat=refreshed;
           }else if(Date.now()-heartbeat>=2200){controller.enqueue(enc.encode('event: heartbeat\ndata: {}\n\n'));heartbeat=Date.now();}
         }
         if(!stopped){controller.enqueue(enc.encode('event: renew\ndata: {}\n\n'));controller.close();}
