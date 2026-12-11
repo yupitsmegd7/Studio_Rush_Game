@@ -92,7 +92,7 @@
    model.connected=false;announce(messages.NETWORK);return false;
  }
  function poll(epoch){
-   clearTimeout(pollTimer);if(epoch!==netEpoch||!polling)return;
+   if(epoch!==netEpoch||!polling)return;clearTimeout(pollTimer);
    const delay=role==='host'?750:model.state?.status==='QUESTION_OPEN'||model.state?.status==='COUNTDOWN'?1100:3000;
    pollTimer=setTimeout(async()=>{try{await sync();}catch(e){if(epoch!==netEpoch||netError(e))return;}poll(epoch);},delay+Math.random()*350);
  }

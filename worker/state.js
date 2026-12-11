@@ -140,7 +140,8 @@ async function eventSnapshot(db,room,a,version) {
   }
   const {state,players}=await frame.value;
   const me=players.get(a.pid);
-  if(!me)fail(403,'REMOVED');
+  // A new join can land between a shared frame and this listener opening its stream.
+  if(!me)return snapshot(db,room,a);
   return {...state,me};
 }
 async function events(req,env,room,a){
