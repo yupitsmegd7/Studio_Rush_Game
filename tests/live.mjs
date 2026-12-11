@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyPersisted } from './verify-db.mjs';
 
-const publicOrigin = 'https://studiorushgame.vercel.app';
+const publicOrigin = 'https://studio-rush-game.vercel.app';
 const origin = new URL(process.env.STUDIO_RUSH_URL || publicOrigin);
 assert(origin.origin === publicOrigin || ['localhost','127.0.0.1','[::1]'].includes(origin.hostname),
   'Use the Studio Rush production site or its local integration server.');

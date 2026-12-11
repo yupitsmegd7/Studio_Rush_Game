@@ -8,7 +8,7 @@ import sys
 import threading
 from urllib.parse import urlsplit
 
-ORIGIN = 'studiorushgame.vercel.app'
+ORIGIN = 'studio-rush-game.vercel.app'
 LOCAL_CA = None
 if len(sys.argv) == 3:
     test_target = urlsplit(sys.argv[1])

@@ -2,7 +2,7 @@
 
 Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. Students answer on their phones, presenters control the room, and a separate projector view shows the game to the audience. Use the seven workshop questions or import a room-specific Excel quiz. Every correct answer earns a leaderboard point. The first eligible correct answer also wins the round prize.
 
-[Play Studio Rush](https://studiorushgame.vercel.app/) · [Join with a PIN](https://studiorushgame.vercel.app/join) · [Open the presenter desk](https://studiorushgame.vercel.app/presenter)
+[Play Studio Rush](https://studio-rush-game.vercel.app/) · [Join with a PIN](https://studio-rush-game.vercel.app/join) · [Open the presenter desk](https://studio-rush-game.vercel.app/presenter)
 
 ## Play as a student
 
@@ -60,7 +60,7 @@ Choose **Export CSV** to download `studio-rush-winners.csv`. It contains the roo
 
 ## Deploy to Vercel
 
-Link the GitHub repository to the Vercel project using the Hono preset, Node.js 24 and the repository root. Pushes to the production branch (`main`) deploy automatically. The GitHub workflow verifies the build and game tests.
+Pushes to `main` run the game tests and deploy to the `studio-rush-game` Vercel project. GitHub Actions authenticates with a project-scoped OIDC policy for the production workflow. The project uses Hono and Node.js 24.
 
 Configure `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` with writable access to the game's Turso database. The production build applies the versioned migrations. Visit `/healthz` to check the database and `/presenter` to create a room. The daily cron also runs the existing seven-day cleanup.
 
