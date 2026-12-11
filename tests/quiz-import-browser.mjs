@@ -51,17 +51,17 @@ try {
   await Promise.all(all.map(p=>phase(p,'question_open')));
   await mira.getByRole('heading',{name:'How many options does each Studio Rush question have?'}).waitFor();
   await mira.locator('#choice-2').click();
-  await Promise.all(all.map(p=>standings(p,['Mira','Aarav'],[1,0])));
+  await Promise.all(all.map(p=>standings(p,['Mira','Aarav'],[10,0])));
   assert(await aarav.locator('#choice-2').isEnabled());
   await aarav.locator('#choice-2').click();
-  await Promise.all(all.map(p=>standings(p,['Mira','Aarav'],[1,1])));
-  await aarav.reload();await standings(aarav,['Mira','Aarav'],[1,1]);
+  await Promise.all(all.map(p=>standings(p,['Mira','Aarav'],[10,10])));
+  await aarav.reload();await standings(aarav,['Mira','Aarav'],[10,10]);
   await button(host,'End room').click();await host.getByRole('dialog').getByRole('button',{name:'Keep playing'}).click();
   await phase(co,'question_open');
   await button(co,'End room').click();await co.getByRole('dialog').getByRole('button',{name:'End room'}).click();
   await Promise.all(all.map(p=>phase(p,'final_results')));
   for(const p of all){
-    await standings(p,['Mira','Aarav'],[1,1]);
+    await standings(p,['Mira','Aarav'],[10,10]);
     assert.equal(await p.getByRole('button',{name:/mark.*distribut/i}).count(),0);
     await p.locator('.results article').getByText('Mira').waitFor();
   }

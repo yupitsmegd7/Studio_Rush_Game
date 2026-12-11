@@ -409,3 +409,6 @@ dialog .actions { gap: .6rem; }
 .presence { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; border: 1px solid var(--quiet); margin-right: .65rem; }
 .presence.online { background: var(--live); border-color: var(--live); }
 .round-results-title { margin: 1.3rem 0 .6rem; }
+
+/* Live roster and score updates retain the current phase's visual state. */
+.same-phase .chip, .same-phase .tile { animation: none; }

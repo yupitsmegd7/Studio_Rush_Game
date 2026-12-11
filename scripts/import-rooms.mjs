@@ -24,7 +24,9 @@ export async function importRooms(client, snapshot) {
     // share the transaction, so other writers never see a trigger-free database.
     await tx.batch(triggers.map(t => 'DROP TRIGGER ' + quote(t.name)));
     for (const name of gameTables) {
-      const rows = snapshot.tables[name];
+      const rows = name === 'rooms'
+        ? snapshot.tables.rooms.map(row => ({reading_seconds:10, answer_seconds:30, ...row}))
+        : snapshot.tables[name];
       const schema = (await tx.execute('PRAGMA table_info(' + name + ')')).rows;
       const columns = schema.map(c => c.name);
       const primary = schema.filter(c => c.pk).sort((a, b) => a.pk - b.pk).map(c => c.name);

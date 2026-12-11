@@ -81,7 +81,7 @@ try {
   }
   await Promise.all([phase(first,'final_results'),phase(second,'final_results')]);
   assert.equal(await first.locator('[data-act=distribute]').count(),0);
-  assert.equal(await second.locator('.leaderboard tbody tr').first().locator('td').last().textContent(),'7');
+  assert.equal(await second.locator('.leaderboard tbody tr').first().locator('td').last().textContent(),'70');
   assert.equal(await csv(first),await csv(second));
   const rows=(await csv(second)).trim().split(/\r?\n/);
   assert.equal(rows.length,8);

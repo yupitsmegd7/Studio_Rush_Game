@@ -29,7 +29,7 @@ export async function verifyPersisted(path, mark) {
       const receipt=rows.find(r=>r.participant_id===sub.participant_id&&r.request_key===sub.request_key);
       assert(receipt);
       assert.equal(receipt.accepted_at,sub.accepted_at);
-      assert(receipt.response_time_ms>=0 && receipt.response_time_ms<=30000);
+      assert(receipt.response_time_ms>=0 && receipt.response_time_ms<=round.deadline_at-round.opened_at);
       assert.equal(receipt.result,sub.id===round.winning_submission_id?'WON':sub.is_correct?'CORRECT':'INCORRECT');
     }
     return {round_rows:rounds.length,submission_rows:submissions.length,unique_participants:participants.size,

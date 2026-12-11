@@ -148,7 +148,7 @@ function summarize(values){
 function value(reply){return reply.data?.result||reply.data?.error||reply.data?.code;}
 function isRejected(reply){return reply.code>=400 && reply.code<500 || reply.ok && ['ROUND_CLOSED','ALREADY_SUBMITTED','INELIGIBLE','REPEAT_DISABLED','REPEAT_WINNER'].includes(value(reply));}
 async function makeRoom(allowRepeat){
-  const payload=requireOk(await request(host,'/api/rooms',{allow_repeat:allowRepeat}),'Room creation');
+  const payload=requireOk(await request(host,'/api/rooms',{allow_repeat:allowRepeat,reading_seconds:1}),'Room creation');
   assert(payload.room_id&&payload.pin&&payload.projector_token,'Creation must return room, PIN and projector capability');
   directory.set(payload.room_id,payload);return payload;
 }
@@ -302,7 +302,7 @@ async function smoke(){
     for(let number=1;number<=maxRounds;number++){
       await act(room,'start');
       const count=await getState(room,players[0]);
-      assert.equal(count.status,'COUNTDOWN');qHidden(count);
+      assert.equal(count.status,'COUNTDOWN');answerHidden(count);assert.equal(count.question.prompt,questions[count.round_number-1].prompt);
       if(number===1)assert(isRejected(await submit(room,count,players[0],0)));
       let round=await stateIs(room,'QUESTION_OPEN');
       assert.equal(round.round_number,number);assert.equal(round.question.prompt,questions[number-1].prompt);
@@ -558,7 +558,7 @@ async function seven(){
           let count;
           try{count=(await Promise.any(feeds.map(f=>f.waitFor(s=>s.status==='COUNTDOWN'&&s.state_version>before.state_version,9000)))).s;}
           catch{return {reason:'Observer did not receive COUNTDOWN in time'};}
-          qHidden(count);
+          answerHidden(count);assert.equal(count.question.prompt,questions[count.round_number-1].prompt);
           const result=await submit(room,count,users[1],(answer+1)%4);
           if(value(result)==='INCORRECT'){
             assert(result.data.accepted_at>=count.opened_at);

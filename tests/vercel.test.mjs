@@ -40,6 +40,7 @@ test('Vercel handles account-free room creation, joins and concurrent answers on
   const other = await post('/api/rooms', { allow_repeat: true });
   const otherSession = other.headers.get('set-cookie').split(';')[0];
   assert.equal((await post('/api/action', { room_id, action: 'end' }, otherSession)).status, 403);
+  const beforeJoins=await (await request('/api/state?role=host&room_id='+room_id,{headers:{cookie:session}})).json();
   const players = await Promise.all(['One', 'Two'].map(async nickname => {
     const joined = await post('/api/join', { pin, nickname, avatar: 0 });
     assert.equal(joined.status, 201);
@@ -48,7 +49,13 @@ test('Vercel handles account-free room creation, joins and concurrent answers on
   const state = () => request('/api/state?role=host&room_id=' + room_id, { headers: { cookie: session } }).then(r => r.json());
   const lobby = await state();
   assert.equal(lobby.participant_count, 2);
-  assert.equal((await post('/api/action', { action: 'start', room_id, round_id: null, state_version: lobby.state_version }, session)).status, 200);
+  const started=await post('/api/action?state=1',{action:'start',room_id,round_id:null,state_version:beforeJoins.state_version},session);
+  assert.equal(started.status,200);
+  const reading=await started.json();
+  assert.equal(reading.status,'COUNTDOWN');
+  assert.equal(reading.reading_seconds,10);assert.equal(reading.answer_seconds,30);
+  assert.equal(reading.deadline_at-reading.opened_at,30000);
+  assert.ok(reading.question.prompt);assert.equal(reading.question.correct,undefined);
   await client.execute({ sql: 'UPDATE rounds SET opened_at=?, deadline_at=? WHERE room_id=?', args: [Date.now()-1000, Date.now()+30000, room_id] });
   const round = await state();
   const { default: questions } = await import('../worker/questions.json', { with: { type: 'json' } });

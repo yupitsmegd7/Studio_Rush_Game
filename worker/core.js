@@ -1,7 +1,5 @@
 const NOW = "CAST(ROUND((julianday('now')-2440587.5)*86400000) AS INTEGER)";
 const DAY = 86400000;
-const ROUND_DELAY_MS = 500;
-const ANSWER_WINDOW_MS = 30000;
 const DEFAULT_KEYS = JSON.stringify(QUESTIONS.map(q => q.correct));
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const id = () => crypto.randomUUID();
@@ -74,11 +72,14 @@ async function replaceQuestions(db,b) {
 async function newRoom(env,b){
   if(typeof b.allow_repeat!=='boolean')fail(400,'CHOOSE_REPEAT_POLICY');
   const questions=b.questions===undefined?null:checkedQuestions(b.questions);
+  const {reading_seconds=10,answer_seconds=30}=b;
+  if(!Number.isInteger(reading_seconds)||reading_seconds<0||reading_seconds>120||
+     !Number.isInteger(answer_seconds)||answer_seconds<1||answer_seconds>600)fail(400,'INVALID_TIMING');
   const hostKey=token(), hostHash=await hash(hostKey);
   await clean(env.DB);
   for(let i=0;i<5;i++){
     const pin=String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000),room=id(),projector=token();
-    const queries=[bind(env.DB,'INSERT INTO rooms(id,pin,projector_token,allow_repeat,question_count,created_at,expires_at) VALUES(?,?,?,?,?,'+NOW+','+NOW+'+?) ON CONFLICT(pin) DO NOTHING',room,pin,projector,+b.allow_repeat,questions?.length??QUESTIONS.length,7*DAY)];
+    const queries=[bind(env.DB,'INSERT INTO rooms(id,pin,projector_token,allow_repeat,question_count,reading_seconds,answer_seconds,created_at,expires_at) VALUES(?,?,?,?,?,?,?,'+NOW+','+NOW+'+?) ON CONFLICT(pin) DO NOTHING',room,pin,projector,+b.allow_repeat,questions?.length??QUESTIONS.length,reading_seconds,answer_seconds,7*DAY)];
     if(questions)queries.push(insertQuestions(env.DB,room,questions,'EXISTS(SELECT 1 FROM rooms WHERE id=?)',[room]));
     queries.push(bind(env.DB,'INSERT INTO room_presenters(room_id,token_hash) SELECT id,? FROM rooms WHERE id=?',hostHash,room));
     const [x]=await env.DB.batch(queries);

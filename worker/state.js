@@ -14,14 +14,17 @@ async function action(env,b){
     if(!ended.meta.changes)fail(409,'STATE_CHANGED');
     return json({ok:true});
   }
-  if((b.round_id??null)!==v.round_id||!Number.isSafeInteger(b.state_version)||b.state_version!==v.state_version)fail(409,'STATE_CHANGED');
-  const guard='EXISTS(SELECT 1 FROM live_rooms WHERE id=? AND state_version=? AND expires_at>'+NOW+')';
-  const g=[room,v.state_version], sql=[];
+  // Roster changes can arrive while Start is in flight. Admit it once for the same waiting round.
+  const starting=b.action==='start'&&['LOBBY','NEXT_ROUND'].includes(v.status);
+  if((b.round_id??null)!==v.round_id||!Number.isSafeInteger(b.state_version)||b.state_version<0||b.state_version>v.state_version||(!starting&&b.state_version!==v.state_version))fail(409,'STATE_CHANGED');
+  const guard='EXISTS(SELECT 1 FROM live_rooms WHERE id=? AND '+(starting?'status=? AND round_id IS ?':'state_version=?')+' AND expires_at>'+NOW+')';
+  const g=starting?[room,v.status,v.round_id]:[room,v.state_version], sql=[];
+  const delay=v.reading_seconds*1000, windowMs=v.answer_seconds*1000;
   const put=(q,...a)=>sql.push(bind(db,q,...a));
   const round=(sets,...args)=>put('UPDATE rounds SET '+sets+' WHERE id=? AND '+guard,...args,v.round_id,...g);
   if(b.action==='start'&&['LOBBY','NEXT_ROUND'].includes(v.status)&&v.current_number<v.question_count){
     const n=v.current_number+1;
-    put(`INSERT INTO rounds(room_id,number,id,phase,opened_at,deadline_at) SELECT ?,?,?,'TIMED',${NOW}+?,${NOW}+? WHERE ${guard}`,room,n,id(),ROUND_DELAY_MS,ROUND_DELAY_MS+ANSWER_WINDOW_MS,...g);
+    put(`INSERT INTO rounds(room_id,number,id,phase,opened_at,deadline_at) SELECT ?,?,?,'TIMED',${NOW}+?,${NOW}+? WHERE ${guard}`,room,n,id(),delay,delay+windowMs,...g);
     put(`UPDATE rooms SET phase='PLAY',current_number=?,revision=revision+1 WHERE id=? AND ${guard}`,n,room,...g);
   } else if(b.action==='pause'&&['COUNTDOWN','QUESTION_OPEN'].includes(v.status)){
     // PAUSED already blocks the guarded submission INSERT through live_rooms.
@@ -44,14 +47,15 @@ async function action(env,b){
     put('DELETE FROM submissions WHERE round_id=? AND '+admitted,v.round_id,v.round_id,room);
     put("UPDATE rounds SET phase='VOID',outcome='VOID',winner_id=NULL,winning_submission_id=NULL,closed_at="+NOW+",submission_count=0,distributed=0 WHERE id=? AND phase<>'VOID' AND "+admitted,v.round_id,v.round_id,room);
   } else if(b.action==='rerun'&&v.status==='VOID'){
-    round("phase='TIMED',id=?,outcome='NO_WINNER',closed_at=NULL,opened_at="+NOW+"+?,deadline_at="+NOW+"+?",id(),ROUND_DELAY_MS,ROUND_DELAY_MS+ANSWER_WINDOW_MS);
+    round("phase='TIMED',id=?,outcome='NO_WINNER',closed_at=NULL,opened_at="+NOW+"+?,deadline_at="+NOW+"+?",id(),delay,delay+windowMs);
   } else fail(409,'INVALID_TRANSITION');
   const r=await db.batch(sql);if(!r[0].meta.changes)fail(409,'STATE_CHANGED');
   return json({ok:true});
 }
 async function snapshot(db,room,a) {
   const tick=NOW;
-  const visibility=a.role==='player'?0:300;
+  const bulk=a.role==='stream-players';
+  const visibility=bulk||a.role==='player'?0:300;
   const row=await bind(db,`WITH scores AS (
       SELECT p.id,p.name,p.last_seen,count(s.id) AS correct,max(s.accepted_at) AS reached_at
       FROM participants p LEFT JOIN submissions s ON s.room_id=p.room_id AND s.participant_id=p.id AND s.is_correct=1
@@ -59,7 +63,7 @@ async function snapshot(db,room,a) {
     ), ranked AS (
       SELECT *,rank() OVER (ORDER BY correct DESC,reached_at) AS place FROM scores
     ) SELECT l.*,${tick} AS server_now,
-    (SELECT json_group_array(json_object('id',id,'name',name,'correct',correct,'place',place,'online',last_seen>${tick}-45000))
+    (SELECT json_group_array(json_object('id',id,'name',name,'correct',correct,'points',10*correct,'place',place,'online',last_seen>${tick}-45000))
       FROM (SELECT * FROM ranked ORDER BY place,name COLLATE NOCASE,id)) AS leaderboard,
     (SELECT COUNT(*) FROM participants WHERE room_id=l.id AND removed=0) AS participant_count,
     (SELECT COUNT(*) FROM participants WHERE room_id=l.id AND removed=0 AND last_seen>${tick}-45000) AS connected_count,
@@ -68,23 +72,23 @@ async function snapshot(db,room,a) {
     (SELECT name FROM participants WHERE id=l.winner_id) AS winner_name,
     wr.accepted_at AS winning_time,wr.response_time_ms AS winning_duration,
     q.question_id AS custom_id,q.topic,q.prompt,q.options,q.correct,q.explanation,
-    (SELECT json_object('participant_id',p.id,'nickname',p.name,'avatar',p.avatar,'removed',p.removed,
+    (SELECT ${bulk?'json_group_array(':''}json_object('participant_id',p.id,'nickname',p.name,'avatar',p.avatar,'removed',p.removed,
       'submission',(SELECT h.result FROM submissions s JOIN receipts h ON h.participant_id=s.participant_id AND h.request_key=s.request_key WHERE s.round_id=l.round_id AND s.participant_id=p.id),
-      'wins',(SELECT count(*) FROM rounds g WHERE g.room_id=l.id AND g.winner_id=p.id))
-      FROM participants p WHERE p.id=? AND p.room_id=l.id) AS personal
+      'wins',(SELECT count(*) FROM rounds g WHERE g.room_id=l.id AND g.winner_id=p.id))${bulk?')':''}
+      FROM participants p WHERE ${bulk?'p.removed=0':'p.id=?'} AND p.room_id=l.id) AS personal
     FROM live_rooms l LEFT JOIN room_questions q ON q.room_id=l.id AND q.number=l.current_number
     LEFT JOIN submissions w ON w.id=l.winning_submission_id
     LEFT JOIN receipts wr ON wr.participant_id=w.participant_id AND wr.request_key=w.request_key
-    WHERE l.id=? AND l.expires_at>${tick}`,room,a.pid||'',room).first();
+    WHERE l.id=? AND l.expires_at>${tick}`,room,...(bulk?[]:[a.pid||'']),room).first();
   if(!row)fail(404,'ROOM_NOT_FOUND');
-  const me=JSON.parse(row.personal||'null');
+  const me=bulk?null:JSON.parse(row.personal||'null');
   if(a.role==='player'&&(!me||me.removed))fail(403,'REMOVED');
   const {id:room_id,pin,round_id,current_number:round_number,status,state_version,server_now,opened_at,closed_at,deadline_at,participant_count,connected_count}=row;
   const result={room_id,pin,round_id,round_number,status,state_version,server_now,opened_at,closed_at,deadline_at,participant_count,connected_count,
-    question_count:row.question_count,leaderboard:JSON.parse(row.leaderboard),
+    question_count:row.question_count,reading_seconds:row.reading_seconds,answer_seconds:row.answer_seconds,leaderboard:JSON.parse(row.leaderboard),
     submission_count:row.submission_count||0,allow_repeat:!!row.allow_repeat,participants:JSON.parse(row.roster),me,winner:null,question:null};
   if(a.role==='host')result.projector_token=row.projector_token;
-  if(['QUESTION_OPEN','QUESTION_LOCKED','WINNER_REVEAL','ANSWER_EXPLANATION'].includes(status)){
+  if(['COUNTDOWN','QUESTION_OPEN','QUESTION_LOCKED','WINNER_REVEAL','ANSWER_EXPLANATION'].includes(status)){
     const q=row.custom_id?{...row,id:row.custom_id,options:JSON.parse(row.options)}:QUESTIONS[round_number-1];
     result.question={id:q.id,topic:q.topic,prompt:q.prompt,options:q.options};
     if(status==='ANSWER_EXPLANATION'){result.question.correct=q.correct;result.question.explanation=q.explanation;}
@@ -93,6 +97,7 @@ async function snapshot(db,room,a) {
     result.winner={participant_id:row.winner_id,display_name:row.winner_name,response_time_ms:row.winning_duration,accepted_at:row.winning_time};
   }
   if(status==='FINAL_RESULTS')result.results=await results(db,room);
+  if(bulk)return {state:result,players:new Map(JSON.parse(row.personal).map(p=>[p.participant_id,p]))};
   return result;
 }
 async function results(db,room){
@@ -117,12 +122,30 @@ async function revision(db,room){
   const entry=revisions.get(room),now=Date.now();
   if(entry&&entry.until>now)return entry.value;
   if(revisions.size>128)revisions.clear();
-  const value=await bind(db,`SELECT state_version FROM live_rooms WHERE id=? AND expires_at>${NOW}`,room).first();
-  revisions.set(room,{until:now+180,value});return value;
+  const value=bind(db,`SELECT state_version FROM live_rooms WHERE id=? AND expires_at>${NOW}`,room).first();
+  const pending={until:now+180,value};
+  revisions.set(room,pending);
+  try{return await value;}catch(e){if(revisions.get(room)===pending)revisions.delete(room);throw e;}
+}
+// Build one consistent standings/receipt snapshot for listeners sharing a room and revision.
+const playerFrames=new Map();
+async function eventSnapshot(db,room,a,version) {
+  if(a.role!=='player')return snapshot(db,room,a);
+  const now=Date.now();
+  let frame=playerFrames.get(room);
+  if(!frame||frame.version!==version||frame.until<=now){
+    if(playerFrames.size>128)playerFrames.clear();
+    frame={version,until:now+200,value:snapshot(db,room,{role:'stream-players'})};
+    playerFrames.set(room,frame);
+  }
+  const {state,players}=await frame.value;
+  const me=players.get(a.pid);
+  if(!me)fail(403,'REMOVED');
+  return {...state,me};
 }
 async function events(req,env,room,a){
   await touch(env.DB,room,a);
-  let initial=await snapshot(env.DB,room,a),stopped=false;
+  let initial=await eventSnapshot(env.DB,room,a),stopped=false;
   const enc=new TextEncoder();
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const stream=new ReadableStream({
@@ -142,8 +165,8 @@ async function events(req,env,room,a){
           const r=await revision(env.DB,room);
           if(!r){controller.enqueue(enc.encode('event: denied\ndata: {}\n\n'));break;}
           if(r.state_version!==current.state_version||(boundary&&Date.now()>=boundary)||Date.now()-refreshed>=10000){
-            current=await snapshot(env.DB,room,a);send(current);refreshed=Date.now();heartbeat=refreshed;
-          }else if(Date.now()-heartbeat>=6000){controller.enqueue(enc.encode(': heartbeat\n\n'));heartbeat=Date.now();}
+            current=await eventSnapshot(env.DB,room,a,r.state_version);send(current);refreshed=Date.now();heartbeat=refreshed;
+          }else if(Date.now()-heartbeat>=2200){controller.enqueue(enc.encode('event: heartbeat\ndata: {}\n\n'));heartbeat=Date.now();}
         }
         if(!stopped){controller.enqueue(enc.encode('event: renew\ndata: {}\n\n'));controller.close();}
       }catch(e){if(!stopped){try{if(e.status===403)controller.enqueue(enc.encode('event: denied\ndata: {}\n\n'));controller.close();}catch{}}}

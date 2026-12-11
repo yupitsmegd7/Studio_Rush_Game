@@ -67,7 +67,11 @@ async function route(req,env,ctx) {
  const room=checkedID(b.room_id);
  await requireHost(req,db,room);
  if(path==='/api/questions'&&method==='PUT')return replaceQuestions(db,b);
- if(path==='/api/action'&&method==='POST')return action(env,b);
+ if(path==='/api/action'&&method==='POST'){
+  const response=await action(env,b);
+  if(url.searchParams.get('state')==='1')return json(await snapshot(db,room,{role:'host'}));
+  return response;
+ }
  if(path==='/api/rooms'&&method==='DELETE'){
   if(typeof b.confirm!=='string'||!/^\d{6}$/.test(b.confirm))fail(400,'CONFIRM_PIN');
   const r=await bind(db,'DELETE FROM rooms WHERE id=? AND pin=?',room,b.confirm).run();if(!r.meta.changes)fail(409,'CONFIRM_PIN');return json({ok:true});

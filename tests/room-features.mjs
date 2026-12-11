@@ -62,7 +62,10 @@ try {
   const imported=Array.from({length:9},(_,i)=>q(i+1));
   assert.equal((await request('rooms',{allow_repeat:false,questions:[]})).status,400);
   assert.equal((await request('rooms',{allow_repeat:false,questions:[{...q(1),correct:8}]})).status,400);
-  const room=data(await request('rooms',{allow_repeat:false,questions:imported})), id=room.room_id;
+  for(const timing of [{reading_seconds:-1},{reading_seconds:0.5},{answer_seconds:0},{answer_seconds:601}]){
+    assert.equal((await request('rooms',{allow_repeat:false,...timing})).status,400);
+  }
+  const room=data(await request('rooms',{allow_repeat:false,questions:imported,reading_seconds:1,answer_seconds:12})), id=room.room_id;
   const [a,b]=await Promise.all([player(room,'Aarav'),player(room,'Mira')]);
   let view=await state(id);
   const replace=async (qs,who=host)=>request('questions',{room_id:id,state_version:view.state_version,questions:qs},who,'PUT');
@@ -73,8 +76,8 @@ try {
   assert.deepEqual((await state(id)).leaderboard.map(p=>[p.place,p.correct]),[[1,0],[1,0]]);
   await act(id,'start');
   view=await state(id);
-  assert.equal(view.status,'COUNTDOWN');assert(view.opened_at-view.server_now>0&&view.opened_at-view.server_now<=500);
-  assert.equal(view.deadline_at-view.opened_at,30000);assert.equal(view.question,null);
+  assert.equal(view.status,'COUNTDOWN');assert(view.opened_at-view.server_now>0&&view.opened_at-view.server_now<=1000);
+  assert.equal(view.deadline_at-view.opened_at,12000);assert.equal(view.question.prompt,imported[0].prompt);assert.equal(view.question.correct,undefined);
   assert.equal((await submit(id,view.round_id,3,a)).status,409);
   assert.equal((await replace([q(1)])).status,409);
   await sleep(view.opened_at-view.server_now+8);
@@ -86,6 +89,7 @@ try {
   assert.deepEqual(data(await submit(id,view.round_id,3,b,k)),win);
   view=await state(id,a.cookie);assert.equal(view.status,'QUESTION_OPEN');
   assert.deepEqual(view.leaderboard.map(p=>[p.name,p.place,p.correct]),[['Mira',1,1],['Aarav',2,1]]);
+  assert.deepEqual(view.leaderboard.map(p=>p.points),[10,10]);
   site.database.exec('BEGIN');
   try {
     site.database.prepare('UPDATE submissions SET accepted_at=? WHERE round_id=?').run(win.accepted_at,view.round_id);

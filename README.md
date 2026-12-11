@@ -1,6 +1,6 @@
 # Studio Rush
 
-Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. Students answer on their phones, presenters control the room, and a separate projector view shows the game to the audience. Use the seven workshop questions or import a room-specific Excel quiz. Every correct answer earns a leaderboard point. The first eligible correct answer also wins the round prize.
+Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. Students answer on their phones, presenters control the room, and a separate projector view shows the game to the audience. Use the seven workshop questions or import a room-specific Excel quiz. Every correct answer earns 10 leaderboard points. The first eligible correct answer also wins the round prize.
 
 [Play Studio Rush](https://studio-rush-game.vercel.app/) · [Join with a PIN](https://studio-rush-game.vercel.app/join) · [Open the presenter desk](https://studio-rush-game.vercel.app/presenter)
 
@@ -8,7 +8,7 @@ Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. 
 
 1. **Join while the lobby is open.** Scan the projected QR code, follow the presenter's join link, or enter the six-digit game PIN on the home page. Students can play without an account.
 2. **Pick a nickname and avatar.** Use a name unique to that room, up to 22 characters. Select **Join room**. The lobby shows your PIN and player count. You can change your avatar there before the game starts.
-3. **Choose one answer per round.** After a 0.5-second countdown, the question opens for 30 seconds. Tap one of the four answer tiles. Your first accepted answer uses your attempt. Everyone else can answer until the deadline, even after the prize has been claimed. The server timestamps each submission.
+3. **Choose one answer per round.** The question appears during a reading period (10 seconds by default), then opens for answers (30 seconds by default). Tap one of the four answer tiles. Your first accepted answer uses your attempt. Everyone else can answer until the deadline, even after the prize has been claimed. The server timestamps each submission.
 4. **Watch the reveal.** The presenter reveals the winner and recorded response time, then the correct answer and its explanation. If time runs out without a correct answer, the round has no winner.
 5. **Reconnect in the same browser.** Keep your original game tab. If the connection drops, let it reconnect or reload that tab. The app restores your room session and checks the status of a pending submission. A different browser profile has a separate player identity.
 6. **Follow the room leaderboard.** Every joined player starts at zero. More correct answers rank higher. For equal scores, the server uses the time each player reached that total. Players who reach the same total in the same millisecond share a rank. The green dot indicates recent activity. Disconnected players keep their scores and voided attempts contribute no points.
@@ -18,7 +18,7 @@ Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. 
 ### Set up and admit players
 
 1. Open the presenter desk in the browser you will use to run the quiz. Anyone can create a room.
-2. For a new event, set **Allow repeat winners** before selecting **Create room**. It is enabled by default. Clear it to limit each player to one prize. Previous winners can keep answering and earning leaderboard points.
+2. For a new event, set **Reading time**, **Answer time**, and **Allow repeat winners** before selecting **Create room**. It is enabled by default. Clear it to limit each player to one prize. Previous winners can keep answering and earning leaderboard points.
 3. To reopen one of your rooms, select its PIN under **Quiz rooms** in the same browser. Your host cookie expires with the room after seven days.
 4. Share the PIN or use **Copy join URL**. **Open projector** opens the audience display in a separate tab. Move that tab to the shared screen and select **Enable audio** there for countdown and winner sounds. **Mute audio** turns them off on that device.
 5. Check the lobby roster before starting. Use the **×** next to a nickname and confirm to remove that participant. The room tracks total players and recently connected players separately. New players can join until the first round starts.
@@ -44,7 +44,7 @@ Select **Create room** to use the workbook for a new room. In an existing lobby,
 | --- | --- | --- |
 | Everyone is ready | **Start round 1** or **Start next round** | The countdown, then the question and four choices. |
 | You need to interrupt a countdown or open question | **Pause round**, then **Resume round** | The clock freezes and resumes with the remaining time. Recorded answers stay in place. |
-| The 30 seconds expire | **Reveal winner** | The first eligible correct player's nickname and response time, or a no-winner message. |
+| The answer timer expires | **Reveal winner** | The first eligible correct player's nickname and response time, or a no-winner message. |
 | You are ready to discuss the question | **Show explanation** | The correct choice and the teaching explanation. |
 | The explanation is complete | **Continue**, then **Start next round** | A waiting screen before the next countdown. After the last question, use **End game and show results**. |
 | An attempt needs to be cancelled | **Void round** and confirm | The attempt loses its prize and points. Re-run the same question with fresh attempts or skip it. |

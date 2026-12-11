@@ -31,6 +31,11 @@ jobs:
       - run: npm run test:vercel
       - run: node tests/room-features.mjs
       - run: node tests/run-local.mjs smoke
+      - name: Rehearse 250 simultaneous players
+        run: node tests/run-local.mjs load
+        env:
+          STUDIO_RUSH_SIZES: '250'
+          STUDIO_RUSH_REPEATS: '1'
 
   deploy:
     needs: verify
