@@ -226,3 +226,5 @@ __marimo__/
 site.tar.gz
 node_modules/
 browser-evidence-*/
+/public/
+/.vercel/

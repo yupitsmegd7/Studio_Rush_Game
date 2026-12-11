@@ -2,8 +2,13 @@
   "name": "sites-worker-esm-starter",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "build": "bash scripts/build.sh",
+    "build:vercel": "node scripts/build-vercel.mjs",
+    "test:vercel": "node tests/vercel-shared.mjs",
     "validate": "node scripts/validate-artifact.mjs"
   },
   "dependencies": {

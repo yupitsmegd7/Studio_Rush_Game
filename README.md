@@ -58,6 +58,23 @@ On **Final results**, all players see the room standings followed by the rounds 
 
 Choose **Export CSV** to download `studio-rush-winners.csv`. It contains the room ID, round number, question ID, winner ID and display name, server acceptance time in UTC, response duration in milliseconds and the stored prize-distribution status for compatibility with existing records. **Rooms expire seven days after creation**, so save the CSV within that window.
 
+## Deploy on Vercel with the existing rooms
+
+Vercel serves the student and projector pages. Its room API forwards player actions and live updates to the existing Studio Rush backend. A PIN created by either presenter works on both domains, and answers from both sites count toward the same winner and leaderboard. Opening `/presenter` on Vercel takes organisers to the existing verified-account sign-in and dashboard.
+
+| Vercel setting | Value |
+| --- | --- |
+| Repository and production branch | `yupitsmegd7/Studio_Rush_Game`, `main` |
+| Root directory and preset | Repository root (`./`), Other |
+| Node.js | `24.x` |
+| Install command | `npm install` or `npm ci` |
+| Build command | `npm run build:vercel` |
+| Output directory | `public` |
+
+The checked-in `vercel.json` supplies the build command, public directory and routes. The shared deployment uses the existing Sites database and presenter authentication. It requires no extra environment variables. A production push to the connected branch triggers a new Git deployment. To test the build and a cross-site quiz locally, run `npm ci`, `npm run build:vercel` and `npm run test:vercel`.
+
+Share the Vercel site's `/join` link and the presenter's six-digit PIN. The desk’s existing links and QR codes also work. A player's session cookie belongs to the domain where they joined, so they should keep using that domain and browser throughout a game. To recover the same nickname after a disconnect, reopen the original game tab.
+
 ## Build and rehearse locally
 
 Use **Node.js 24**, npm and Bash. These commands install the pinned Excel reader, build the Worker and run a local game from the checkout.
