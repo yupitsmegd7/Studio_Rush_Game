@@ -58,22 +58,37 @@ On **Final results**, all players see the room standings followed by the rounds 
 
 Choose **Export CSV** to download `studio-rush-winners.csv`. It contains the room ID, round number, question ID, winner ID and display name, server acceptance time in UTC, response duration in milliseconds and the stored prize-distribution status for compatibility with existing records. **Rooms expire seven days after creation**, so save the CSV within that window.
 
-## Deploy on Vercel with the existing rooms
+## Deploy to Vercel from GitHub Actions
 
-Vercel serves the student and projector pages. Its room API forwards player actions and live updates to the existing Studio Rush backend. A PIN created by either presenter works on both domains, and answers from both sites count toward the same winner and leaderboard. Opening `/presenter` on Vercel takes organisers to the existing verified-account sign-in and dashboard.
+The Vercel version runs the player, presenter, projector and live event stream in a Node.js 24 function. Turso stores the game in SQLite. Approved presenters sign in with Google. The existing Sites deployment has its own database and sign-in. The previous Vercel configuration that shared those rooms is recorded in [the shared-room release](https://github.com/yupitsmegd7/Studio_Rush_Game/commit/c45f2a53a8e13e4bf5bc54251348a62e73cbf5bb).
 
-| Vercel setting | Value |
+1. The GitHub workflow targets the linked Vercel project `studio_rush_game` using its team and project IDs. It uses the Hono framework preset, Node.js 24 and the repository root. The build command in `vercel.json` builds the game and applies versioned database migrations in production.
+2. Connect a Turso database to that project. Choose a region close to the function. Configure the production environment variables below. Register the production callback as an authorised redirect URI for a Google OAuth **Web application**. If the Google consent screen is in testing, add the presenters as test users.
+3. In the Vercel project's **Settings → Build and Deployment → OIDC Policies**, add a **Vercel CLI** policy for GitHub Actions. Select `yupitsmegd7/Studio_Rush_Game`, the `main` branch, `.github/workflows/vercel-production.yml`, and this Vercel project. Permit the `deploy` command. The workflow exchanges its GitHub identity for a short-lived deployment token.
+4. After the database, Google client and deployment policy are configured, open **Actions → Deploy Studio Rush to Vercel → Run workflow** on `main` for the first release. Subsequent pushes or merges to `main` deploy automatically. Pull requests run the game tests. Vercel's native Git trigger is disabled to prevent double deployments.
+
+| Vercel production setting | Value |
 | --- | --- |
-| Repository and production branch | `yupitsmegd7/Studio_Rush_Game`, `main` |
-| Root directory and preset | Repository root (`./`), Other |
-| Node.js | `24.x` |
-| Install command | `npm install` or `npm ci` |
-| Build command | `npm run build:vercel` |
-| Output directory | `public` |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | The writable database connection from the Turso integration. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google OAuth web client registered for this game. |
+| `PRESENTER_EMAILS` | Comma-separated approved Google Workspace or Gmail addresses. |
+| `STUDIO_RUSH_ORIGIN` | The HTTPS production origin. It defaults to Vercel's generated project production URL. Register `https://studiorushgame.vercel.app/auth/callback` in Google for the current production domain. |
 
-The checked-in `vercel.json` supplies the build command, public directory and routes. The shared deployment uses the existing Sites database and presenter authentication. It requires no extra environment variables. A production push to the connected branch triggers a new Git deployment. To test the build and a cross-site quiz locally, run `npm ci`, `npm run build:vercel` and `npm run test:vercel`.
+Visit `/healthz` to check database connectivity and schema, then `/presenter` to sign in. The daily Vercel cron visits the home page to run the same seven-day cleanup used during play.
 
-Share the Vercel site's `/join` link and the presenter's six-digit PIN. The desk’s existing links and QR codes also work. A player's session cookie belongs to the domain where they joined, so they should keep using that domain and browser throughout a game. To recover the same nickname after a disconnect, reopen the original game tab.
+### Moving existing rooms
+
+Run the copy between games, after presenters have finished recording results. A private JSON snapshot uses `version: 1` and a `tables` object with arrays for `rooms`, `room_questions`, `participants`, `rounds`, `submissions`, `receipts` and `void_history`. Include every column in those tables. Keep the snapshot private because it contains room access information.
+
+In a checkout with the destination Turso credentials in the environment, supply the snapshot on standard input:
+
+```bash
+node scripts/import-rooms.mjs < /private/path/studio-rush-rooms.json
+```
+
+The importer checks every copied row before committing. Identical records can be imported again. A conflict rolls back the copy. Room IDs, PINs, scores, winner receipts, prize status and expiry times are preserved. Presenter sessions start with Google sign-in. Participant cookies belong to the original domain, so finish active games there and start new games on Vercel.
+
+[Vercel CLI authentication for GitHub Actions](https://vercel.com/docs/cli/oidc) · [Turso on Vercel](https://vercel.com/marketplace/tursocloud/database) · [Google web application credentials](https://developers.google.com/identity/openid-connect/openid-connect)
 
 ## Build and rehearse locally
 

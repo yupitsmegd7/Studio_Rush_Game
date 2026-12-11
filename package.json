@@ -1,17 +1,21 @@
 {
-  "name": "sites-worker-esm-starter",
+  "name": "studio-rush-game",
   "private": true,
   "type": "module",
-  "engines": {
-    "node": "24.x"
-  },
   "scripts": {
     "build": "bash scripts/build.sh",
+    "validate": "node scripts/validate-artifact.mjs",
     "build:vercel": "node scripts/build-vercel.mjs",
-    "test:vercel": "node tests/vercel-shared.mjs",
-    "validate": "node scripts/validate-artifact.mjs"
+    "test:vercel": "node --test tests/vercel.test.mjs"
   },
   "dependencies": {
+    "@libsql/client": "0.18.0",
+    "@vercel/functions": "4.0.0",
+    "google-auth-library": "11.4.0",
+    "hono": "5.0.1",
     "read-excel-file": "9.3.26"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

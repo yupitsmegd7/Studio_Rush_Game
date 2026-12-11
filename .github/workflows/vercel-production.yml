@@ -1,0 +1,60 @@
+name: Deploy Studio Rush to Vercel
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-rush-vercel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build
+      - run: npm run validate
+      - run: npm run test:vercel
+      - run: node tests/room-features.mjs
+      - run: node tests/run-local.mjs smoke
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1492612010'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERCEL_PROJECT_ID: prj_RN2BGwTCmCmjafXrhcpvVpzFnSAZ
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install Vercel CLI
+        run: npm install --global vercel@69.0.0
+      - name: Authenticate to the Studio Rush project
+        uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a # v1.0.0
+        with:
+          team: team_68zo31ADlJ3xQSHIr11pO5eY
+      - name: Deploy the tested commit to production
+        run: vercel deploy --prod --yes

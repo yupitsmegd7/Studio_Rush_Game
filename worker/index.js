@@ -1,9 +1,10 @@
 const BASE={'x-content-type-options':'nosniff','referrer-policy':'no-referrer','cache-control':'no-store','permissions-policy':'camera=(), microphone=(), geolocation=()','strict-transport-security':'max-age=31536000'};
 function json(v,code=200,h={}){return new Response(JSON.stringify(v),{status:code,headers:{...BASE,'content-type':'application/json;charset=utf-8',...h}});}
 const CSP="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://chatgpt.com";
-function shell(presenter){
+function shell(presenter,env){
+ const authAttribute=env.PRESENTER_AUTH==='google'?' data-presenter-auth="google"':'';
  const importer=presenter?'<script defer src="/read-excel-file.js"></script><script defer src="/quiz-import.js"></script>':'';
- return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101112"><meta name="robots" content="noindex"><meta name="description" content="Live quiz rooms for the OpenAI Student Collective at KIIT."><title>studio.rush · Live quiz</title><link rel="icon" href="/brand.png?v=studio"><link rel="stylesheet" href="/styles.css">'+importer+'<script defer src="/views.js"></script><script defer src="/app.js"></script></head><body><div id="app" aria-live="off"></div><div id="notice" role="status" aria-live="polite"></div><noscript>Enable JavaScript to join Studio Rush.</noscript></body></html>',{headers:{...BASE,'content-type':'text/html;charset=utf-8','content-security-policy':CSP}});
+ return new Response('<!doctype html><html lang="en"'+authAttribute+'><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101112"><meta name="robots" content="noindex"><meta name="description" content="Live quiz rooms for the OpenAI Student Collective at KIIT."><title>studio.rush · Live quiz</title><link rel="icon" href="/brand.png?v=studio"><link rel="stylesheet" href="/styles.css">'+importer+'<script defer src="/views.js"></script><script defer src="/app.js"></script></head><body><div id="app" aria-live="off"></div><div id="notice" role="status" aria-live="polite"></div><noscript>Enable JavaScript to join Studio Rush.</noscript></body></html>',{headers:{...BASE,'content-type':'text/html;charset=utf-8','content-security-policy':CSP}});
 }
 function qrSVG(text){
   const QR=qrModule('index'),code=new QR(0,0);code.addData(text);code.make();
@@ -27,7 +28,7 @@ async function route(req,env,ctx) {
  if(url.protocol==='http:'&&!['localhost','127.0.0.1'].includes(url.hostname))return Response.redirect('https://'+url.host+url.pathname+url.search,308);
  if(env.DB&&Date.now()>nextClean){nextClean=Date.now()+3600000;ctx.waitUntil(clean(env.DB).catch(()=>{nextClean=0;}));}
  if(method==='GET'){
-  if(['/','/presenter','/projector','/join','/play'].includes(path))return shell(path==='/presenter');
+  if(['/','/presenter','/projector','/join','/play'].includes(path))return shell(path==='/presenter',env);
   if(path==='/brand.png')return new Response(Uint8Array.from(atob(BRAND),x=>x.charCodeAt(0)),{headers:{...BASE,'content-type':'image/png','cache-control':'public,max-age=86400'}});
   if(Object.hasOwn(ASSETS,path))return new Response(ASSETS[path],{headers:{...BASE,'content-type':path.endsWith('.css')?'text/css;charset=utf-8':'application/javascript;charset=utf-8'}});
   if(path==='/studio-rush-template.xlsx')return new Response(Uint8Array.from(atob(QUIZ_TEMPLATE),ch=>ch.charCodeAt(0)),{headers:{...BASE,'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':'attachment; filename="studio-rush-template.xlsx"'}});
