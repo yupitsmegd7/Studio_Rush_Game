@@ -3,13 +3,15 @@ name: Deploy Studio Rush to Vercel
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: studio-rush-vercel-production
+  group: studio-rush-vercel-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -27,11 +29,15 @@ jobs:
       - run: npm run build
       - run: npm run validate
       - run: npm run test:vercel
+      - run: node tests/room-features.mjs
       - run: node tests/run-local.mjs smoke
+      - name: Report pending Vercel setup
+        if: github.ref == 'refs/heads/main' && (vars.VERCEL_ORG_ID == '' || vars.VERCEL_PROJECT_ID == '')
+        run: echo 'Production deployment is waiting for the VERCEL_ORG_ID and VERCEL_PROJECT_ID repository variables. See the Vercel section in README.md.' >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     needs: verify
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && vars.VERCEL_ORG_ID != '' && vars.VERCEL_PROJECT_ID != ''
     runs-on: ubuntu-latest
     environment: production
     permissions:

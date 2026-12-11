@@ -73,10 +73,13 @@ try {
   await verifyPersisted(dbPath,{room_id:room.room_id,round_id:s.round_id,round_number:1,expected_submissions:1,expected_winner_id:first.participant_id});
   await server.stop(); server=null;
   server=await startTestServer({dbPath,organiserToken});
-  assert.equal((await state()).status,'QUESTION_LOCKED');
+  assert.equal((await state()).status,'QUESTION_OPEN');
   assert.equal((await state(primary)).me.submission,'WON');
   assert.deepEqual(checked(await submit(primary,s,bank[0].correct,key)),win);
-  assert.equal((await submit(other,s,bank[0].correct)).data.error,'ROUND_CLOSED');
+  assert.equal(checked(await submit(other,s,bank[0].correct)).result,'CORRECT');
+  assert.deepEqual((await state()).leaderboard.map(p=>[p.name,p.correct]),[['Aarav',1],['Mira',1]]);
+  await delay(5);
+  server.database.prepare('UPDATE rounds SET deadline_at='+sqlNow+'-1 WHERE id=?').run(s.round_id);
   console.log('PASS fresh HTTP server and SQLite connection recover room, two sessions and identical committed winner receipt');
   for(const a of ['reveal','explain','next','start'])await action(a);
   const round2=await waitOpen();
