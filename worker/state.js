@@ -115,7 +115,9 @@ function exportCSV(rows){
   return [fields.join(','),...rows.map(r=>fields.map(k=>safe(k==='authoritative_submitted_at'&&r[k]!=null?new Date(r[k]).toISOString():r[k])).join(','))].join('\r\n')+'\r\n';
 }
 async function touch(db,room,a){
-  if(a.pid) await bind(db,'UPDATE participants SET last_seen='+NOW+' WHERE id=? AND room_id=? AND removed=0 AND last_seen<'+NOW+'-10000',a.pid,room).run();
+  if(!a.pid||Date.now()-a.lastSeen<10000)return;
+  await participantWrite(db,[bind(db,'UPDATE participants SET last_seen='+NOW+' WHERE id=? AND room_id=? AND removed=0 AND last_seen<'+NOW+'-10000',a.pid,room)]);
+  a.lastSeen=Date.now();
 }
 const revisions=new Map();
 async function revision(db,room){
@@ -155,7 +157,8 @@ async function events(req,env,room,a){
         const send=s=>controller.enqueue(enc.encode('id: '+s.state_version+'\nevent: state\ndata: '+JSON.stringify(s)+'\n\n'));
         let current=initial;initial=null;
         send(current);
-        const until=Date.now()+20000;
+        const until=Date.now()+65000+Math.random()*15000;
+        let nextTouch=Date.now()+16000+Math.random()*6000;
         let refreshed=Date.now(), heartbeat=refreshed;
         while(Date.now()<until&&!stopped&&!req.signal.aborted){
           const boundary=current.status==='COUNTDOWN'?current.opened_at:current.status==='QUESTION_OPEN'?current.deadline_at+1:null;
@@ -163,6 +166,7 @@ async function events(req,env,room,a){
           const interval=(watchStart?200:900)+Math.random()*80;
           await pause(boundary?Math.min(interval,Math.max(15,boundary-Date.now())):interval);
           if(stopped||req.signal.aborted)break;
+          if(a.pid&&Date.now()>=nextTouch){await touch(env.DB,room,a);nextTouch=Date.now()+16000+Math.random()*6000;}
           const r=await revision(env.DB,room);
           if(!r){controller.enqueue(enc.encode('event: denied\ndata: {}\n\n'));break;}
           if(r.state_version!==current.state_version||(boundary&&Date.now()>=boundary)||Date.now()-refreshed>=10000){

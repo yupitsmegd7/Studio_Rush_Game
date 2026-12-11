@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "hono",
+  "regions": ["iad1"],
   "buildCommand": "npm run build:vercel",
   "git": { "deploymentEnabled": true },
   "crons": [{ "path": "/", "schedule": "15 3 * * *" }]

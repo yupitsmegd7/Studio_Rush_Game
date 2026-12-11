@@ -5,7 +5,7 @@ export function productionClient(env) {
   if (!url || !authToken || !['libsql:', 'https:'].includes(new URL(url).protocol)) {
     throw new Error('Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for the hosted database.');
   }
-  return createClient({ url, authToken, intMode: 'number' });
+  return createClient({ url, authToken, intMode: 'number', concurrency: 4 });
 }
 
 // The game uses the D1 statement API. libSQL executes each write batch on one

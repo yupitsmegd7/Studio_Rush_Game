@@ -123,7 +123,7 @@
    model.pendingAnswer=packet.answer;
    sending=true;model.busy=true;model.submitting=true;draw();
    try{
-     const result=await api('submit',packet);
+     const result=await api('submit',packet,'POST',40000);
      sessionPut('sr-selection:'+room+':'+packet.round_id,String(packet.answer));
      sessionPut(pendingKey(),null);tone(660,.12);await sync();
      announce(result.result==='INCORRECT'?'Answer recorded. The round continues for other players.':'Answer recorded. Watch for the presenter’s reveal.');
@@ -156,7 +156,12 @@
    ev.preventDefault();if(f.dataset.pending)return;f.dataset.pending='1';const vals=new FormData(f);const submit=f.querySelector('[type="submit"]');if(submit)submit.disabled=true;
    try{
      if(act==='join'){const pin=String(vals.get('pin')||model.pin).trim();if(!vals.has('nickname')){location.assign('/join?pin='+encodeURIComponent(pin));return;}
-       const d=await api('join',{pin,nickname:String(vals.get('nickname')||''),avatar:Number(vals.get('avatar')||model.avatar||0)});location.assign('/play?room='+d.room_id);}
+       const keyName='sr-join:'+pin;
+       const joinKey=sessionGet(keyName)||(crypto.randomUUID()+crypto.randomUUID()).replaceAll('-','');
+       sessionPut(keyName,joinKey);
+       if(submit)submit.textContent='Joining…';
+       const d=await api('join',{pin,nickname:String(vals.get('nickname')||''),avatar:Number(vals.get('avatar')||model.avatar||0),join_key:joinKey},'POST',40000);
+       sessionPut(keyName,null);location.assign('/play?room='+d.room_id);}
      if(act==='create'||act==='import'){
        const imp=model.quizImport;if(imp&&!imp.questions)return;
        if(act==='create'){const d=await api('rooms',{allow_repeat:vals.has('allow_repeat'),reading_seconds:Number(vals.get('reading_seconds')),answer_seconds:Number(vals.get('answer_seconds')),questions:imp?.questions});location.assign('/presenter?room='+d.room_id);}
@@ -165,7 +170,7 @@
          model.quizImport=null;await sync();draw();announce(countQuestions(imp.questions.length));
        }
      }
-   }catch(e){announce(label(e));}finally{delete f.dataset.pending;if(submit)submit.disabled=false;}
+   }catch(e){announce(label(e));}finally{delete f.dataset.pending;if(submit){submit.disabled=false;if(act==='join')submit.textContent='Join room';}}
  });
  function countQuestions(count){return count+' question'+(count===1?'':'s')+' ready in this room.';}
  document.addEventListener('click',async ev=>{

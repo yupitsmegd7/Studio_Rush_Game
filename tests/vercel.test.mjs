@@ -46,6 +46,11 @@ test('Vercel handles account-free room creation, joins and concurrent answers on
     assert.equal(joined.status, 201);
     return joined.headers.get('set-cookie').split(';')[0];
   }));
+  const retryKey=crypto.randomUUID().replaceAll('-','').repeat(2);
+  const retryBody={pin:(await other.clone().json()).pin,nickname:'Retry',avatar:0,join_key:retryKey};
+  const attempts=await Promise.all([post('/api/join',retryBody),post('/api/join',retryBody)]);
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,201]);
+  assert.equal((await attempts[0].json()).participant_id,(await attempts[1].json()).participant_id);
   const state = () => request('/api/state?role=host&room_id=' + room_id, { headers: { cookie: session } }).then(r => r.json());
   const lobby = await state();
   assert.equal(lobby.participant_count, 2);
