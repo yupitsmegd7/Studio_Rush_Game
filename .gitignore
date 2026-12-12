@@ -230,3 +230,5 @@ browser-evidence-*/
 /.vercel/
 # Local environment overrides
 .env.*
+
+/venue.sqlite*

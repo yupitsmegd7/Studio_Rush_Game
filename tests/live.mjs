@@ -52,7 +52,7 @@ try {
   else if (mode === 'smoke') await smoke();
   else {
     const sizes = (process.env.STUDIO_RUSH_SIZES || '2,10,50,100,150,250').split(',').map(Number);
-    assert(sizes.every(n=>[2,10,50,100,150,250].includes(n)));
+    assert(sizes.every(n=>[2,10,50,100,150,250,350,400].includes(n)));
     const repeats = Number(process.env.STUDIO_RUSH_REPEATS || 2);
     assert(Number.isInteger(repeats) && repeats >= 1 && repeats <= 3);
     for (let pass=1;pass<=repeats;pass++) {
@@ -449,6 +449,13 @@ async function load(pass,n){
     const obs=await observe('locked',s=>s.round_id===round.round_id&&s.status==='QUESTION_LOCKED',45000);
     const lock=await getState(room);
     if(lock.status!=='QUESTION_LOCKED')note('state','Expected locked, saw '+lock.status);
+    if(n>=350){
+      assert.equal(lock.leaderboard.length,n);
+      assert.equal(lock.submission_count,n);
+      assert.equal(lock.leaderboard.filter(p=>p.bonus===2).length,1);
+      assert.equal(lock.leaderboard[0].points,12);
+      assert(lock.leaderboard.slice(1).every(p=>p.points===10));
+    }
     if(obs.some(e=>e.s.state_version!==lock.state_version))note('state','Locked versions differ');
     for(const event of obs)metric('estimated_broadcast_lag',event.time+t.offset-lock.closed_at,tags);
     if(lock.status==='QUESTION_LOCKED')await act(room,'reveal');

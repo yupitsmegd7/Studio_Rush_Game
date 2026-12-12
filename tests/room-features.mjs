@@ -89,12 +89,15 @@ try {
   assert.deepEqual(data(await submit(id,view.round_id,3,b,k)),win);
   view=await state(id,a.cookie);assert.equal(view.status,'QUESTION_OPEN');
   assert.deepEqual(view.leaderboard.map(p=>[p.name,p.place,p.correct]),[['Mira',1,1],['Aarav',2,1]]);
-  assert.deepEqual(view.leaderboard.map(p=>p.points),[10,10]);
-  site.database.exec('BEGIN');
+  assert.deepEqual(view.leaderboard.map(p=>[p.points,p.bonus]),[[12,2],[10,0]]);
+  assert.equal(view.leaderboard[0].response_ms,win.response_time_ms);
+  site.database.exec('SAVEPOINT check_ties');
   try {
-    site.database.prepare('UPDATE submissions SET accepted_at=? WHERE round_id=?').run(win.accepted_at,view.round_id);
+    site.database.exec('UPDATE score_totals SET fastest=0,elapsed=500');
     assert.deepEqual((await state(id)).leaderboard.map(p=>p.place),[1,1]);
-  } finally {site.database.exec('ROLLBACK');}
+    site.database.prepare('UPDATE score_totals SET elapsed=499 WHERE participant_id=?').run(a.id);
+    assert.deepEqual((await state(id)).leaderboard.map(p=>[p.name,p.place]),[['Aarav',1],['Mira',2]]);
+  } finally {site.database.exec('ROLLBACK TO check_ties; RELEASE check_ties');}
   await act(id,'pause');await act(id,'resume');
   await sleep(8);
   site.database.prepare('UPDATE rounds SET deadline_at=? WHERE id=?').run(Date.now()-1,view.round_id);
@@ -104,6 +107,7 @@ try {
   view=await state(id);await sleep(view.opened_at-view.server_now+8);
   assert.equal(data(await submit(id,view.round_id,3,b)).result,'CORRECT');
   assert.equal(data(await submit(id,view.round_id,3,a)).result,'WON');
+  assert.deepEqual((await state(id)).leaderboard.map(p=>[p.name,p.points]),[['Mira',24],['Aarav',20]]);
   await act(id,'void');assert.deepEqual((await state(id)).leaderboard.map(p=>p.correct),[1,1]);
   await act(id,'rerun');assert.notEqual((await state(id)).round_id,view.round_id);
   for(let i=2;i<=8;i++){
@@ -118,6 +122,7 @@ try {
   const ended=await state(id,b.cookie);
   assert.equal(ended.status,'FINAL_RESULTS');assert.equal(ended.results.length,9);
   assert.deepEqual(ended.leaderboard.map(p=>[p.name,p.place,p.correct]),[['Aarav',1,2],['Mira',2,1]]);
+  assert.deepEqual(ended.leaderboard.map(p=>p.points),[22,12]);
   assert.equal(ended.results[8].question_id,'import-9');
   assert.equal((await submit(id,view.round_id,3,b)).status,409);
   assert.equal((await request('join',{pin:room.pin,nickname:'Late',avatar:0},'')).status,409);

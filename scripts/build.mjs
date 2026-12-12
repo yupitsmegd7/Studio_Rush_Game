@@ -23,4 +23,5 @@ for(const name of ['core','state','index'])pieces.push(await read('worker/'+name
 await mkdir('dist/server',{recursive:true});
 await writeFile('dist/server/index.js',pieces.join('\n'));
 await cp('drizzle','dist/drizzle',{recursive:true});
+await writeFile('dist/server/deferred.js','export default null;\n');
 

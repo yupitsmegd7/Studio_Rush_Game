@@ -24,7 +24,7 @@ function submissionBudget(req,room){
 let nextClean=0;
 async function route(req,env,ctx) {
  const url=new URL(req.url),path=url.pathname,method=req.method;
- if(url.protocol==='http:'&&!['localhost','127.0.0.1'].includes(url.hostname))return Response.redirect('https://'+url.host+url.pathname+url.search,308);
+ if(url.protocol==='http:'&&url.origin!==env.localJoinOrigin&&!['localhost','127.0.0.1'].includes(url.hostname))return Response.redirect('https://'+url.host+url.pathname+url.search,308);
  if(env.DB&&path==='/'&&Date.now()>nextClean){nextClean=Date.now()+3600000;ctx.waitUntil(clean(env.DB).catch(()=>{nextClean=0;}));}
  if(method==='GET'){
   if(['/','/presenter','/projector','/join','/play'].includes(path))return shell(path==='/presenter');
@@ -33,7 +33,7 @@ async function route(req,env,ctx) {
   if(path==='/studio-rush-template.xlsx')return new Response(Uint8Array.from(atob(QUIZ_TEMPLATE),ch=>ch.charCodeAt(0)),{headers:{...BASE,'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':'attachment; filename="studio-rush-template.xlsx"'}});
   if(path==='/qr.svg'){
    const pin=url.searchParams.get('pin');if(!/^\d{6}$/.test(pin||''))fail(400,'INVALID_PIN');
-   return new Response(qrSVG(url.origin+'/join?pin='+pin),{headers:{...BASE,'content-type':'image/svg+xml','content-security-policy':"default-src 'none'"}});
+   return new Response(qrSVG((env.localJoinOrigin||url.origin)+'/join?pin='+pin),{headers:{...BASE,'content-type':'image/svg+xml','content-security-policy':"default-src 'none'"}});
   }
  }
  if(!path.startsWith('/api/'))fail(404,'NOT_FOUND');
@@ -44,7 +44,9 @@ async function route(req,env,ctx) {
  if((path==='/api/state'||path==='/api/events')&&method==='GET'){
   const room=checkedID(url.searchParams.get('room_id')),a=await actor(req,env,room,url);
   if(path.endsWith('events'))return events(req,env,room,a);
-  await touch(db,room,a);return json(await snapshot(db,room,a));
+  await touch(db,room,a);
+  const data=a.role==='player'&&env.feed?await eventSnapshot(db,room,a,(await revision(db,room))?.state_version):await snapshot(db,room,a);
+  return json(playerView({...data,server_now:Date.now()},a,url));
  }
  if(path==='/api/avatar'&&method==='POST'){
   const b=await jsonBody(req),room=checkedID(b.room_id),a=await actor(req,env,room,url,true);
@@ -93,7 +95,7 @@ export default {
  roomFrame(db,room){return snapshot(db,room,{role:'stream-players'});},
  async fetch(req,env,ctx){
    const begin=performance.now();let response;
-   try{response=await route(req,env,ctx);}catch(e){if(!e.status)console.error('Studio Rush request failed',e.message);response=json({error:e.code||'SERVICE_UNAVAILABLE',detail:e.code==='INVALID_QUESTIONS'?e.message:undefined},e.status||503,dbTiming({duration:e.dbMs}));}
+   try{response=await route(req,env,ctx);}catch(e){if(!e.status)console.error('Studio Rush request failed',e.message);response=json({error:e.code==='BLOCKED'?'STORAGE_BLOCKED':e.status?e.code:'SERVICE_UNAVAILABLE',detail:e.code==='INVALID_QUESTIONS'?e.message:undefined},e.status||503,dbTiming({duration:e.dbMs}));}
    if(new URL(req.url).pathname.startsWith('/api/'))response.headers.append('server-timing','app;dur='+(performance.now()-begin).toFixed(2));
    return response;
  },

@@ -55,15 +55,16 @@ async function action(env,b){
 async function snapshot(db,room,a) {
   const tick=NOW;
   const bulk=a.role==='stream-players';
-  const visibility=bulk||a.role==='player'?0:300;
+  const visibility=bulk||a.role==='player'?0:1000;
   const row=await bind(db,`WITH scores AS (
-      SELECT p.id,p.name,p.last_seen,count(s.id) AS correct,max(s.accepted_at) AS reached_at
-      FROM participants p LEFT JOIN submissions s ON s.room_id=p.room_id AND s.participant_id=p.id AND s.is_correct=1
-      WHERE p.room_id=? AND p.removed=0 GROUP BY p.id
+      SELECT p.id,p.name,p.last_seen,coalesce(t.correct,0) correct,coalesce(t.fastest,0)*2 bonus,
+             coalesce(t.correct*10+t.fastest*2,0) points,coalesce(t.elapsed,0) elapsed
+      FROM participants p LEFT JOIN score_totals t ON t.participant_id=p.id
+      WHERE p.room_id=? AND p.removed=0
     ), ranked AS (
-      SELECT *,rank() OVER (ORDER BY correct DESC,reached_at) AS place FROM scores
+      SELECT *,rank() OVER (ORDER BY points DESC,correct DESC,elapsed ASC) AS place FROM scores
     ) SELECT l.*,${tick} AS server_now,
-    (SELECT json_group_array(json_object('id',id,'name',name,'correct',correct,'points',10*correct,'place',place,'online',last_seen>${tick}-45000))
+    (SELECT json_group_array(json_object('id',id,'name',name,'correct',correct,'bonus',bonus,'points',points,'response_ms',elapsed,'place',place,'online',last_seen>${tick}-45000))
       FROM (SELECT * FROM ranked ORDER BY place,name COLLATE NOCASE,id)) AS leaderboard,
     (SELECT COUNT(*) FROM participants WHERE room_id=l.id AND removed=0) AS participant_count,
     (SELECT COUNT(*) FROM participants WHERE room_id=l.id AND removed=0 AND last_seen>${tick}-45000) AS connected_count,
@@ -146,21 +147,32 @@ async function eventSnapshot(db,room,a,version) {
   if(!me)return snapshot(db,room,a);
   return {...state,me};
 }
+// The phones only need the leading group and their own row during play.
+// The complete table is available at the reveal and in final standings.
+function playerView(state,a,url){
+  const board=state.leaderboard;
+  if(a.role!=='player'||url.searchParams.get('compact')!=='1'||board.length<=15||
+    ['WINNER_REVEAL','ANSWER_EXPLANATION','FINAL_RESULTS'].includes(state.status))return state;
+  return {...state,partial_board:true,leaderboard:board.filter((p,i)=>i<10||p.id===a.pid)};
+}
 async function events(req,env,room,a){
+  const url=new URL(req.url);
   await touch(env.DB,room,a);
   const shared=a.role==='player'&&env.feed;
   async function seat(frame){
     const me=frame.players.get(a.pid);
-    if(!me)return snapshot(env.DB,room,a);
+    if(!me)return eventSnapshot(env.DB,room,a,(await revision(env.DB,room))?.state_version);
     return {...frame.state,me};
   }
-  let initial=shared?await seat(await shared.read(room)):await eventSnapshot(env.DB,room,a),stopped=false;
+  const readShared=()=>shared.read(room).catch(()=>null);
+  const first=shared?await readShared():null;
+  let initial=first?await seat(first):await eventSnapshot(env.DB,room,a),stopped=false;
   const enc=new TextEncoder();
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const stream=new ReadableStream({
     async start(controller){
       try{
-        const send=s=>controller.enqueue(enc.encode('id: '+s.state_version+'\nevent: state\ndata: '+JSON.stringify(s)+'\n\n'));
+        const send=s=>controller.enqueue(enc.encode('id: '+s.state_version+'\nevent: state\ndata: '+JSON.stringify(playerView(s,a,url))+'\n\n'));
         let current=initial;initial=null;
         send(current);
         const until=Date.now()+65000+Math.random()*15000;
@@ -173,12 +185,13 @@ async function events(req,env,room,a){
           await pause(boundary&&!shared?Math.min(interval,Math.max(15,boundary-Date.now())):interval);
           if(stopped||req.signal.aborted)break;
           if(a.pid&&Date.now()>=nextTouch){await touch(env.DB,room,a);nextTouch=Date.now()+16000+Math.random()*6000;}
-          const frame=shared?await shared.read(room):null;
+          const frame=shared?await readShared():null;
           const r=frame?frame.state:await revision(env.DB,room);
           if(!r){controller.enqueue(enc.encode('event: denied\ndata: {}\n\n'));break;}
           if(r.state_version!==current.state_version||(boundary&&Date.now()>=boundary)||Date.now()-refreshed>=10000){
             const next=frame?await seat(frame):await eventSnapshot(env.DB,room,a,r.state_version);
-            if(next.state_version<current.state_version)continue;
+            if(next.state_version<current.state_version||
+              (next.state_version===current.state_version&&next.server_now<=current.server_now))continue;
             current=next;send(current);refreshed=Date.now();heartbeat=refreshed;
           }else if(Date.now()-heartbeat>=2200){controller.enqueue(enc.encode('event: heartbeat\ndata: {}\n\n'));heartbeat=Date.now();}
         }

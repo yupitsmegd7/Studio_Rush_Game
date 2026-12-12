@@ -64,6 +64,13 @@ export async function importRooms(client, snapshot) {
       if (matched !== rows.length) throw new Error('Record count differs in ' + name + '. Nothing was imported.');
       counts[name] = matched;
     }
+    // Rebuild derived totals for just the restored rooms.
+    for (const room of rooms) {
+      await tx.batch([
+        {sql: 'INSERT INTO fast_answers SELECT round_id,id FROM (SELECT id,round_id,row_number() OVER (PARTITION BY round_id ORDER BY accepted_at,rowid) AS n FROM submissions WHERE room_id=? AND is_correct=1) WHERE n=1 ON CONFLICT DO NOTHING',args:[room]},
+        {sql: 'INSERT INTO score_totals SELECT s.participant_id,count(*),count(f.round_id),sum(h.response_time_ms) FROM submissions s JOIN receipts h ON h.participant_id=s.participant_id AND h.request_key=s.request_key LEFT JOIN fast_answers f ON f.submission_id=s.id WHERE s.room_id=? AND s.is_correct=1 GROUP BY s.participant_id ON CONFLICT(participant_id) DO UPDATE SET correct=excluded.correct,fastest=excluded.fastest,elapsed=excluded.elapsed',args:[room]}
+      ]);
+    }
     if (triggers.length) await tx.batch(triggers.map(t => t.sql));
     if ((await tx.execute('PRAGMA foreign_key_check')).rows.length) throw new Error('Invalid record relationships. Nothing was imported.');
     await tx.commit();

@@ -1,6 +1,6 @@
 # Studio Rush
 
-Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. Students answer on their phones, presenters control the room, and a separate projector view shows the game to the audience. Use the seven workshop questions or import a room-specific Excel quiz. Every correct answer earns 10 leaderboard points. The first eligible correct answer also wins the round prize.
+Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. Students answer on their phones, presenters control the room, and a separate projector view shows the game to the audience. Use the seven workshop questions or import a room-specific Excel quiz. Every correct answer earns 10 leaderboard points. Fastest Finger gives the first server-accepted correct answer another 2 points, even if that player has already won a prize. The first eligible correct answer also wins the round prize.
 
 [Play Studio Rush](https://studio-rush-game.vercel.app/) · [Join with a PIN](https://studio-rush-game.vercel.app/join) · [Open the presenter desk](https://studio-rush-game.vercel.app/presenter)
 
@@ -11,7 +11,7 @@ Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. 
 3. **Choose one answer per round.** The question appears during a reading period (10 seconds by default), then opens for answers (30 seconds by default). Tap one of the four answer tiles. Your first accepted answer uses your attempt. Everyone else can answer until the deadline, even after the prize has been claimed. The server timestamps each submission.
 4. **Watch the reveal.** The presenter reveals the winner and recorded response time, then the correct answer and its explanation. If time runs out without a correct answer, the round has no winner.
 5. **Reconnect in the same browser.** Keep your original game tab. If the connection drops, let it reconnect or reload that tab. The app restores your room session and checks the status of a pending submission. A different browser profile has a separate player identity.
-6. **Follow the room leaderboard.** Every joined player starts at zero. More correct answers rank higher. For equal scores, the server uses the time each player reached that total. Players who reach the same total in the same millisecond share a rank. The green dot indicates recent activity. Disconnected players keep their scores and voided attempts contribute no points.
+6. **Follow the room leaderboard.** Every joined player starts at zero. The highest points total wins. Ties favour more correct answers, then the lowest total response time on correct answers, excluding pauses. Exact ties share a rank. Server acceptance order decides the single speed bonus even when two answers share a timestamp. The green dot indicates recent activity. Disconnected players keep their scores and voided attempts contribute no points.
 
 ## Run a room as a presenter
 
@@ -124,3 +124,9 @@ The Vercel function stores questions, submissions and results in Turso.
 | [vendor/qr/](vendor/qr/) and [licenses/](licenses/) | Bundled QR encoder and third-party notices, including the Inter font licence. |
 
 The original question set was written from the Studio Session #2 workshop deck. Its slide references are kept with each question. The repository includes the project's MIT licence and the notices for bundled third-party materials. [Project licence](LICENSE) · [Third-party notices](licenses/)
+
+## Local venue backup
+
+On Windows with Node 24, double-click **Start-Studio-Rush.cmd**. Choose the private network the phones are on. The presenter opens on the laptop. Keep the console open, create a new room, import the quiz and display its new QR code. Use the same laptop browser to resume. The database stays in venue.sqlite. Stop with Ctrl+C.
+
+Use only on a trusted network that permits device-to-device connections. This backup uses unencrypted HTTP and accepts presenter controls from the laptop only. A guest network with client isolation will prevent joining. Test a phone on Wi-Fi with mobile data off before admitting the room. Internet links and rooms are separate. Do not expose this server to the internet.

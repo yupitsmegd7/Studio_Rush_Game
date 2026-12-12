@@ -68,7 +68,7 @@
     return '<aside class="rules"><h2>How to play</h2><ol><li>'+ (settings
       ? (settings.reading_seconds?'Read the question for '+num(settings.reading_seconds)+' seconds. ':'')+'You have '+num(settings.answer_seconds)+' seconds to answer once.'
       : 'Read the question, then choose one answer when the timer opens.')+'</li>'+
-      '<li>Every correct answer earns 10 leaderboard points. The first eligible correct answer wins the round prize.</li>'+
+      '<li>Earn 10 points per correct answer and 2 extra for the first correct answer each round. The first eligible correct answer wins the round prize.</li>'+
       '<li>Organisers distribute prizes manually. '+repeatRule+'</li></ol></aside>';
   }
   function picker(current, inLobby) {
@@ -223,13 +223,17 @@
 
   function leaderboard(s) {
     const players=s.leaderboard || [];
+    const mine=players.find(p=>p.id===s.me?.participant_id);
     const rows=players.map(p=>'<tr'+(p.id===s.me?.participant_id?' class="your-rank"':'')+'><td>'+num(p.place)+'</td><th scope="row">'+
       '<span class="presence'+(p.online?' online':'')+'" aria-label="'+(p.online?'Online':'Offline')+'" title="'+(p.online?'Online':'Offline')+'"></span>'+
-      escape(p.name)+(p.id===s.me?.participant_id?' <small>(you)</small>':'')+'</th><td>'+num(p.points)+'</td></tr>').join('');
+      escape(p.name)+(p.id===s.me?.participant_id?' <small>(you)</small>':'')+'</th><td>'+num(p.correct)+'</td><td>'+(p.bonus?'+'+num(p.bonus):'0')+'</td><td>'+num(p.points)+'</td></tr>').join('');
     return '<section class="leaderboard panel" aria-labelledby="board-title"><h2 id="board-title">Room leaderboard</h2>'+
-      '<p class="help">Each correct answer earns 10 points. Ties go to the player who reached that score first.</p>'+
-      (rows?'<div class="board-scroll" tabindex="0" role="region" aria-label="Room standings"><table><thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Points</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="small">Players appear here as they join.</p>')+'</section>';
+      '<p class="help">10 points per correct answer. Fastest Finger adds 2 for the first correct answer each round, even for previous prize winners. Ties favour more correct answers, then less total time on those answers.</p>'+
+      (s.partial_board?'<p class="small">Top 10 and your rank. Full standings at the reveal.</p>':'')+
+      (mine?'<p class="small">Your rank <strong>#'+num(mine.place)+'</strong> &middot; '+num(mine.points)+' points including '+num(mine.bonus)+' bonus</p>':'')+
+      (rows?'<div class="board-scroll" tabindex="0" role="region" aria-label="Room standings"><table><thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Right</th><th scope="col">Bonus</th><th scope="col">Points</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="small">Players appear here as they join.</p>')+'</section>';
   }
+  window.renderStandings=leaderboard;
   function finalResults(m,s) {
     const list=Array.isArray(s.results)?s.results:[];
     const rows=list.map((r,i)=>{

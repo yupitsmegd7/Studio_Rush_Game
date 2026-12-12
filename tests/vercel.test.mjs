@@ -71,6 +71,7 @@ test('Vercel handles account-free room creation, joins and concurrent answers on
   assert.deepEqual(responses.map(r => r.status), [200, 200]);
   const receipts = await Promise.all(responses.map(r => r.json()));
   assert.deepEqual(receipts.map(r => r.result).sort(), ['CORRECT', 'WON']);
+  assert.deepEqual((await state()).leaderboard.map(p=>p.points),[12,10]);
   const source = { version: 1, tables: {} };
   for (const name of gameTables) {
     const result = await client.execute('SELECT * FROM ' + name);
@@ -80,10 +81,11 @@ test('Vercel handles account-free room creation, joins and concurrent answers on
   const counts = await importRooms(target, source);
   assert.equal(counts.rooms, 2); assert.equal(counts.submissions, 2); assert.equal(counts.receipts, 2);
   assert.deepEqual(await importRooms(target, source), counts);
+  assert.equal((await target.execute('SELECT sum(fastest) n FROM score_totals')).rows[0].n,1);
   const altered = structuredClone(source);
   altered.tables.participants[0].name = 'Edited after snapshot';
   await assert.rejects(importRooms(target, altered), /differs from snapshot/);
-  assert.equal((await target.execute("SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger'")).rows[0].n, 4);
+  assert.equal((await target.execute("SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger'")).rows[0].n, 6);
   await Promise.all(pending);
 });
 

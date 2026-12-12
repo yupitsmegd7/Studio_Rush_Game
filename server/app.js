@@ -8,7 +8,7 @@ export function registerGame(app, { client, waitUntil, feed }) {
   ));
   app.get('/healthz', async () => {
     // Resolve real schema objects, including the room view used to adjudicate rounds.
-    await client.execute('SELECT id FROM live_rooms LIMIT 0');
+    await client.execute('SELECT l.id FROM live_rooms l LEFT JOIN score_totals t ON t.participant_id=l.winner_id LIMIT 1');
     return Response.json({ status: 'ok' }, { headers: { 'cache-control': 'no-store' } });
   });
   app.all('*', c => worker.fetch(c.req.raw, env, { waitUntil }));

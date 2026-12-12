@@ -412,3 +412,9 @@ dialog .actions { gap: .6rem; }
 
 /* Live roster and score updates retain the current phase's visual state. */
 .same-phase .chip, .same-phase .tile { animation: none; }
+
+@media (max-width: 540px) {
+  .leaderboard th,.leaderboard td { padding: .5rem .22rem; font-size: .81rem; }
+  .leaderboard tr>:first-child { width: 2.3rem; }
+  .leaderboard tr>:nth-child(n+3) { width: 3rem; white-space: nowrap; text-align: right; }
+}
