@@ -219,7 +219,7 @@ function observer(room,session,projector=false) {
     const streamStarted=stamp();
     let streamHttp=0;
     try{
-    const response=await gameFetch(new URL('/api/events'+queryFor(room,projector)+(session.tags?'&compact=1':''),origin),{
+    const response=await gameFetch(new URL('/api/events'+queryFor(room,projector)+(session.tags?'&role=player&compact=1':''),origin),{
       headers:{accept:'text/event-stream',...(session.cookie?{cookie:session.cookie}:{})},redirect:'manual',signal:controller.signal});
     streamHttp=response.status;
     transport.push({stage:'sse_open',role:projector?'projector':session===host?'presenter':'participant',...session.tags,http:response.status,ms:+(stamp()-streamStarted).toFixed(2)});
@@ -426,6 +426,9 @@ async function load(pass,n){
     cohort.joined=users.length;
     const joinFailures=n-users.length;
     if(joinFailures)note('join',joinFailures+' participants could not join');
+    const syncs=await Promise.all(users.map(u=>request(u,'/api/state'+queryFor(room)+'&role=player&compact=1')));
+    cohort.stages.phoneSync={ready:syncs.filter((r,i)=>r.ok&&r.data?.me?.participant_id===users[i].id&&!r.data?.sessions&&!r.data?.personal).length,total:users.length,failures:[]};
+    if(cohort.stages.phoneSync.ready!==n)note('phoneSync','Missing or mismatched player sync');
     feeds.push(observer(room,host),observer(room,{},true),...users.map(u=>observer(room,u)));
     await observe('lobby',s=>s.status==='LOBBY',30000);
     const t=await clock(room);
@@ -505,7 +508,12 @@ async function load(pass,n){
       const scores=new Map(users.map((u,i)=>[u.id,10+(i%4===0?0:10)+2*Number(u.id===expected)+2*Number(u.id===winner2)]));
       await act(room,'end');
       const final=await observe('final',s=>s.status==='FINAL_RESULTS',16000);
-      for(const {s} of final){
+      for(const [position,{s}] of final.entries()){
+        if(position>=2&&final.length===n+2){
+          assert.equal(s.me.participant_id,users[position-2].id);
+          assert.equal(s.me.submission,value(mixed[position-2]));
+          assert.equal(s.sessions,undefined);
+        }
         assert.equal(s.leaderboard.length,n);
         assert(s.leaderboard.every((p,i)=>p.points===scores.get(p.id)&&(!i||s.leaderboard[i-1].points>=p.points)));
         assert.equal(s.leaderboard.reduce((a,p)=>a+p.bonus,0),4);

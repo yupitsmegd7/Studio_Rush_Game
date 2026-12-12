@@ -19,7 +19,7 @@ jobs:
         run: |
           node --check tests/event.mjs
           for i in {1..45}; do
-            if curl --max-time 12 -fsS https://studio-rush-game.vercel.app/healthz | grep -q '"storage":"neon"'; then exit 0; fi
+            if curl --max-time 12 -fsS https://studio-rush-game.vercel.app/healthz | grep -q '"storage":"neon","shared":true'; then exit 0; fi
             sleep 10
           done
           exit 1

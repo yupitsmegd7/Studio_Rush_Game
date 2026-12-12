@@ -169,7 +169,7 @@ async function join(env,b,req){
   }
   return json({room_id:room.id,participant_id:pid},201,{...dbTiming(x.meta),'set-cookie':setCookie('sr_p_'+room.id,key,604800)});
 }
-async function actor(req,env,room,url,participantOnly=false){
+async function actor(req,env,room,url,participantOnly=false,streamRead=false){
   if(!participantOnly){
     const t=url.searchParams.get('projector');
     if(t){const row=env.DB.call?await env.DB.call('projector',{room,token:t}):await bind(env.DB,'SELECT id FROM rooms WHERE id=? AND projector_token=? AND expires_at>'+NOW,room,t).first();if(!row)fail(403,'ROOM_ACCESS_REQUIRED');return {role:'projector'};}
@@ -180,6 +180,14 @@ async function actor(req,env,room,url,participantOnly=false){
   const key=cookie(req,'sr_p_'+room);
   if(!key)fail(403,'ROOM_ACCESS_REQUIRED');
   const tokenHash=await hash(key);
+  // The encrypted room feed carries a separate, server-only membership index.
+  // Writes still authorize against the live player row in Postgres.
+  if(streamRead&&env.feed&&env.DB.provider==='neon'){
+    const frame=await env.feed.read(room).catch(()=>null);
+    const session=frame?.sessions?.[tokenHash];
+    if(session&&frame.players.has(session[0])&&Date.now()-frame.state.server_now<3500)
+      return {role:'player',pid:session[0],lastSeen:session[1],initialFrame:frame};
+  }
   const p=env.DB.call?await env.DB.batch('actor',room,{hash:tokenHash}):await bind(env.DB,'SELECT p.id,p.removed,p.last_seen FROM participants p JOIN rooms r ON r.id=p.room_id WHERE r.id=? AND p.token_hash=? AND r.expires_at>'+NOW,room,tokenHash).first();
   if(!p||p.removed)fail(403,p?.removed?'REMOVED':'ROOM_ACCESS_REQUIRED');
   return {role:'player',pid:p.id,tokenHash,lastSeen:p.last_seen};

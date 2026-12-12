@@ -104,7 +104,7 @@ async function snapshot(db,room,a) {
     result.winner={participant_id:row.winner_id,display_name:row.winner_name,response_time_ms:row.winning_duration,accepted_at:row.winning_time};
   }
   if(status==='FINAL_RESULTS')result.results=await results(db,room);
-  if(bulk)return {state:result,players:new Map(decode(row.personal).map(p=>[p.participant_id,p]))};
+  if(bulk)return {state:result,sessions:row.sessions,players:new Map(decode(row.personal).map(p=>[p.participant_id,p]))};
   return result;
 }
 async function results(db,room){
@@ -173,7 +173,8 @@ async function events(req,env,room,a){
     return {...frame.state,me};
   }
   const readShared=()=>shared.read(room).catch(()=>null);
-  const first=shared?await readShared():null;
+  const first=a.initialFrame||(shared?await readShared():null);
+  delete a.initialFrame;
   let initial=first?await seat(first):await eventSnapshot(env.DB,room,a),stopped=false;
   const enc=new TextEncoder();
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));

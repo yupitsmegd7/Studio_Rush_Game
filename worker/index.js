@@ -42,10 +42,11 @@ async function route(req,env,ctx) {
  if(path==='/api/join'&&method==='POST')return join(env,await jsonBody(req),req);
  if(path==='/api/submit'&&method==='POST'){const b=await jsonBody(req);submissionBudget(req,b.room_id);return submit(req,env,b,url);}
  if((path==='/api/state'||path==='/api/events')&&method==='GET'){
-  const room=checkedID(url.searchParams.get('room_id')),a=await actor(req,env,room,url);
+  const room=checkedID(url.searchParams.get('room_id')),a=await actor(req,env,room,url,false,true);
   if(path.endsWith('events'))return events(req,env,room,a);
   await touch(db,room,a);
-  const data=a.role==='player'&&env.feed?await eventSnapshot(db,room,a,(await revision(db,room))?.state_version):await snapshot(db,room,a);
+  const f=a.initialFrame;
+  const data=f?{...f.state,me:f.players.get(a.pid)}:a.role==='player'&&env.feed?await eventSnapshot(db,room,a,(await revision(db,room))?.state_version):await snapshot(db,room,a);
   return json(playerView({...data,server_now:Date.now()},a,url));
  }
  if(path==='/api/avatar'&&method==='POST'){

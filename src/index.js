@@ -12,7 +12,8 @@ import { neonDatabase } from '../server/neon.js';
 const url=process.env.DATABASE_URL;
 const config=process.env.STUDIO_SUPABASE;
 const database=url?neonDatabase(url):config?studioDatabase(config):null;
-const domain = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+const domain = process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+  (process.env.VERCEL_PROJECT_ID==='prj_2hqqMeOCVMsv3pvKvJ40ujX1BPdQ'?'studio-rush-game.vercel.app':undefined);
 const feed = domain && process.env.VERCEL_ENV === 'production'
   ? roomFeed('https://'+domain, url || (config?JSON.parse(config).secret:process.env.TURSO_AUTH_TOKEN)) : undefined;
 const client=database?null:productionClient(process.env);

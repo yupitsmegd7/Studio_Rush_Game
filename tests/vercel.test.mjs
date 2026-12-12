@@ -91,7 +91,7 @@ test('Vercel handles account-free room creation, joins and concurrent answers on
 
 test('room feed shares one encrypted frame and keeps receipts scoped to their room', async () => {
   const room=crypto.randomUUID(), member=crypto.randomUUID();
-  const data={state:{room_id:room},players:new Map([[member,{nickname:'Private player',submission:'WON'}]])};
+  const data={state:{room_id:room},sessions:{privateHash:[member,123]},players:new Map([[member,{nickname:'Private player',submission:'WON'}]])};
   let reads=0, saved;
   const server=roomFeed(origin,'test-secret');
   const feed=roomFeed(origin,'test-secret',async url=>{
@@ -101,6 +101,7 @@ test('room feed shares one encrypted frame and keeps receipts scoped to their ro
     assert.equal(response.headers.get('Vercel-CDN-Cache-Control'),'public, s-maxage=1');
     saved=await response.arrayBuffer();
     assert(!Buffer.from(saved).includes(Buffer.from('Private player')));
+    assert(!Buffer.from(saved).includes(Buffer.from('privateHash')));
     return new Response(saved);
   });
   const [first,second]=await Promise.all([feed.read(room),feed.read(room)]);
