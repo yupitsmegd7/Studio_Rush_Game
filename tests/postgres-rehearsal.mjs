@@ -12,6 +12,12 @@ function sql(input){
 assert.match(process.env.PGPORT||'',/^\d+$/);
 assert.match(sql('show data_directory;'),/\/tmp\/|\/regress/);
 const secret=randomBytes(32).toString('hex');
+import {installSQL,credentialSQL} from '../scripts/neon-schema.mjs';
+import {gameSecret} from '../server/neon.js';
+const installer=installSQL();
+const key=gameSecret(secret);
+sql('begin;'+installer+credentialSQL.replace('$1',"'"+key+"'")+';'+installer+
+  "select studio_rush.request_v1('"+key+"','health','{}');rollback;");
 const config=JSON.stringify({origin:'https://example.supabase.co',publishable:'test',secret});
 sql('begin; create role anon;create role authenticated;create role service_role;\n'+
   readFileSync('supabase/studio.sql','utf8')+

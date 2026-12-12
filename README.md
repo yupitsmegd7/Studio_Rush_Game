@@ -4,6 +4,10 @@ Studio Rush is the live quiz used by the **OpenAI Student Collective at KIIT**. 
 
 [Play Studio Rush](https://studio-rush-game.vercel.app/) · [Join with a PIN](https://studio-rush-game.vercel.app/join) · [Open the presenter desk](https://studio-rush-game.vercel.app/presenter)
 
+## Production storage
+
+Studio Rush uses a dedicated Neon Postgres database in Singapore. Vercel supplies the pooled DATABASE_URL for production only. The production build installs the private game schema once and checks it on every release. A configured Neon failure stops deployment. The health endpoint should return storage set to neon. Create fresh rooms after switching providers. Legacy rooms and host sessions do not transfer automatically.
+
 ## Play as a student
 
 1. **Join while the lobby is open.** Scan the projected QR code, follow the presenter's join link, or enter the six-digit game PIN on the home page. Students can play without an account.

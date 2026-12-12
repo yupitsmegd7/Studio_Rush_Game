@@ -3,7 +3,11 @@ import { productionClient } from '../server/database.js';
 import { writeFile } from 'node:fs/promises';
 import { migrate, readSchema } from '../server/migrations.js';
 
-if (process.env.VERCEL_ENV === 'production' && process.env.STUDIO_SUPABASE) {
+if (process.env.VERCEL_ENV === 'production' && process.env.DATABASE_URL) {
+  const {prepareNeon}=await import('./neon-schema.mjs');
+  await prepareNeon(process.env.DATABASE_URL);
+  console.log('Studio Rush Neon schema verified.');
+} else if (process.env.VERCEL_ENV === 'production' && process.env.STUDIO_SUPABASE) {
   const {studioDatabase}=await import('../server/supabase.js');
   const db=studioDatabase(process.env.STUDIO_SUPABASE);
   if((await db.call('health'))?.schema!==1)throw new Error('Studio Rush Supabase is not ready');

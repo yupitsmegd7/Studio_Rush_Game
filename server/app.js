@@ -11,7 +11,7 @@ export function registerGame(app, { client, database, waitUntil, feed }) {
     if(database){
       if((await database.call('health'))?.schema!==1)throw new Error('Unexpected database schema');
     }else await client.execute('SELECT l.id FROM live_rooms l LEFT JOIN score_totals t ON t.participant_id=l.winner_id LIMIT 1');
-    return Response.json({ status: 'ok' }, { headers: { 'cache-control': 'no-store' } });
+    return Response.json({ status: 'ok', storage: database?.provider }, { headers: { 'cache-control': 'no-store' } });
   });
   app.all('*', c => worker.fetch(c.req.raw, env, { waitUntil }));
   app.onError(() => Response.json({ error: 'SERVICE_UNAVAILABLE' }, { status: 503, headers: { 'cache-control': 'no-store' } }));
