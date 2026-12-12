@@ -6,14 +6,13 @@ export function gameSecret(url) {
   return createHash('sha256').update('studio-rush/rpc/v1:').update(url).digest('hex');
 }
 
-export function neonDatabase(url) {
-  const sql=neon(url);
+export function neonDatabase(url,sql=neon(url)) {
   const secret=gameSecret(url);
   // A burst of streams must not consume a connection per player.
   const waiters=[];
   let active=0;
   async function query(op,b) {
-    if(active>=4)await new Promise(resolve=>waiters.push(resolve));
+    if(active>=2)await new Promise(resolve=>waiters.push(resolve));
     else active++;
     try{
       const members=op==='frame' && b.role==='stream-players';
@@ -36,10 +35,12 @@ export function neonDatabase(url) {
     for(let i=0;;i++){
       try{return await query(op,b);}
       catch(e){
-        if(!safe||i>=2||!(e['neon:retryable']||/^(08|53|57P0|40001|40P01)/.test(e.code)||/timeout|fetch failed|connecting to database|server_login_retry/i.test(e.message)))throw e;
-        await new Promise(resolve=>setTimeout(resolve,(200+Math.random()*500)*2**i));
+        const transient=e['neon:retryable']||/^(08|53|57P0|40001|40P01)/.test(e.code)||
+          /timeout|fetch failed|connecting to database|server_login_retry|cannot allocate memory|failed to map segment|out of memory|too many clients|server error .HTTP status 50[0234]/i.test(e.message);
+        if(!safe||!transient||i>=3)throw e;
+        await new Promise(resolve=>setTimeout(resolve,(300+Math.random()*600)*2**i));
       }
     }
-  });
+  },{submit:40,join:30,touch:60,actor:24});
   return {...db,provider:'neon'};
 }

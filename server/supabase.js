@@ -17,7 +17,7 @@ export function studioDatabase(config, transport=fetch) {
   });
 }
 
-export function gameOperations(request) {
+export function gameOperations(request,delays={}) {
   const queues=new Map();
   function checked(value) {
     const code=value?.error;
@@ -37,7 +37,7 @@ export function gameOperations(request) {
         setTimeout(async()=>{
           try{
             while(queue.length){
-              const chunk=queue.splice(0,48);
+              const chunk=queue.splice(0,64);
               try{
                 const result=await call(op,{room,items:chunk.map(x=>x.item)});
                 if(!Array.isArray(result)||result.length!==chunk.length)throw new Error('Incomplete game batch');
@@ -47,7 +47,7 @@ export function gameOperations(request) {
               }catch(e){for(const x of chunk)x.reject(e)}
             }
           }finally{queues.delete(key)}
-        },op==='submit'?4:8);
+        },delays[op]??(op==='submit'?4:8));
       }
       queue.push({item,resolve,reject});
     });

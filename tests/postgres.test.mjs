@@ -13,3 +13,20 @@ test('400 PostgreSQL players, one speed bonus, isolated receipts, replay and voi
   assert.match(run.stdout,/PASS 400/);
   console.log('PASS 400 isolated PostgreSQL players, 800 submissions, one prize per player, speed bonus, retry, void and export');
 });
+
+test('Neon retries the same answer batch after memory pressure and never replays a host action', async()=>{
+  const {neonDatabase}=await import('../server/neon.js');
+  const payloads=[];
+  const db=neonDatabase('test',{async query(_sql,[,op,body]){
+    payloads.push(body);
+    if(payloads.length===1||op==='action')throw new Error('plpgsql.so: failed to map segment from shared object');
+    return [{result:JSON.parse(body).items.map(item=>({key:item.key}))}];
+  }});
+  const answers=Array.from({length:40},(_,key)=>({key}));
+  const results=await Promise.all(answers.map(a=>db.batch('submit','test',a)));
+  assert.deepEqual(results,answers);
+  assert.equal(payloads.length,2);
+  assert.equal(payloads[0],payloads[1]);
+  await assert.rejects(db.call('action',{action:'start'}),/failed to map/);
+  assert.equal(payloads.length,3);
+});
