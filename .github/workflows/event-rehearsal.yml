@@ -1,0 +1,29 @@
+name: Studio Rush Neon event rehearsal
+on:
+  push:
+    branches: [qa/neon-400-kiit]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Verify production is serving Neon
+        run: |
+          node --check tests/event.mjs
+          for i in {1..45}; do
+            if curl --max-time 12 -fsS https://studio-rush-game.vercel.app/healthz | grep -q '"storage":"neon"'; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+      - name: Check 10 test players before scaling up
+        run: STUDIO_RUSH_SIZES=10 STUDIO_RUSH_REPEATS=1 node tests/event.mjs load
+      - name: Check 400 concurrent players over two timed rounds
+        run: STUDIO_RUSH_SIZES=400 STUDIO_RUSH_REPEATS=1 node tests/event.mjs load
