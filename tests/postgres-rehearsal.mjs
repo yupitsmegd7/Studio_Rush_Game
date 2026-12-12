@@ -2,7 +2,7 @@
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {randomUUID, randomBytes} from 'node:crypto';
+import {randomUUID, randomBytes, createHash} from 'node:crypto';
 import worker from '../dist/server/index.js';
 import {studioDatabase} from '../server/supabase.js';
 
@@ -56,6 +56,18 @@ const question={prompt:'Name the second letter',options:['A','B','C','D'],correc
 await api('questions',{room_id,questions:[question,question,question],state_version:(await get()).state_version},host.cookie,'PUT');
 const players=await Promise.all(Array.from({length:N},(_,i)=>api('join',{pin,nickname:'Player '+i,avatar:i%6},'','POST',201)));
 const p=players[0],q=players[1];
+const tokenHash=createHash('sha256').update(p.cookie.split('=')[1]).digest('hex');
+const index=JSON.parse(sql("select jsonb_object_agg(token_hash,jsonb_build_array(id,last_seen)) from studio_rush.players where room_id="+quote(room_id)+" and not removed;"));
+assert.equal(index[tokenHash][0],p.participant_id);
+const lobby=await worker.roomFrame(db,room_id);
+env.feed={read:async()=>({...lobby,sessions:index})};
+db.provider='neon';
+const phone=await api('state?role=player&compact=1&room_id='+room_id,null,p.cookie);
+assert.equal(phone.me.participant_id,p.participant_id);
+assert(!JSON.stringify(phone).includes(tokenHash));
+assert(!JSON.stringify(phone).includes('sessions'));
+await api('state?role=player&room_id='+room_id,null,p.cookie+'invalid','GET',403);
+delete env.feed;delete db.provider;
 await api('avatar',{room_id,avatar:4},p.cookie);
 assert.equal((await get(p.cookie)).me.avatar,4);
 const project=await api('state?room_id='+room_id+'&projector='+host.projector_token);
