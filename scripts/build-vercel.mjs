@@ -3,7 +3,12 @@ import { productionClient } from '../server/database.js';
 import { writeFile } from 'node:fs/promises';
 import { migrate, readSchema } from '../server/migrations.js';
 
-if (process.env.VERCEL_ENV === 'production') {
+if (process.env.VERCEL_ENV === 'production' && process.env.STUDIO_SUPABASE) {
+  const {studioDatabase}=await import('../server/supabase.js');
+  const db=studioDatabase(process.env.STUDIO_SUPABASE);
+  if((await db.call('health'))?.schema!==1)throw new Error('Studio Rush Supabase is not ready');
+  console.log('Studio Rush Supabase schema verified.');
+} else if (process.env.VERCEL_ENV === 'production') {
   const client = productionClient(process.env);
   try {
     await client.execute('SELECT 1 FROM sqlite_schema LIMIT 1');

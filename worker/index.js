@@ -51,6 +51,7 @@ async function route(req,env,ctx) {
  if(path==='/api/avatar'&&method==='POST'){
   const b=await jsonBody(req),room=checkedID(b.room_id),a=await actor(req,env,room,url,true);
   if(!Number.isInteger(b.avatar)||b.avatar<0||b.avatar>5)fail(400,'INVALID_AVATAR');
+  if(db.call)return json(await db.call('avatar',{room,pid:a.pid,avatar:b.avatar}));
   const r=await bind(db,"UPDATE participants SET avatar=? WHERE id=? AND removed=0 AND EXISTS(SELECT 1 FROM rooms WHERE id=? AND phase='LOBBY')",b.avatar,a.pid,room).run();
   if(!r.meta.changes)fail(409,'LOBBY_CLOSED');return json({ok:true});
  }
@@ -60,7 +61,7 @@ async function route(req,env,ctx) {
  if(path==='/api/export'&&method==='GET'){
   const room=checkedID(url.searchParams.get('room_id'));
   await requireHost(req,db,room);
-  if(!await bind(db,"SELECT id FROM rooms WHERE id=? AND phase='FINAL_RESULTS' AND expires_at>"+NOW,room).first())fail(409,'FINAL_RESULTS_REQUIRED');
+  if(!db.call&&!await bind(db,"SELECT id FROM rooms WHERE id=? AND phase='FINAL_RESULTS' AND expires_at>"+NOW,room).first())fail(409,'FINAL_RESULTS_REQUIRED');
   return new Response(exportCSV(await results(db,room)),{headers:{...BASE,'content-type':'text/csv;charset=utf-8','content-disposition':'attachment; filename="studio-rush-winners.csv"'}});
  }
  const imports=(path==='/api/rooms'&&method==='POST')||(path==='/api/questions'&&method==='PUT');
@@ -76,14 +77,17 @@ async function route(req,env,ctx) {
  }
  if(path==='/api/rooms'&&method==='DELETE'){
   if(typeof b.confirm!=='string'||!/^\d{6}$/.test(b.confirm))fail(400,'CONFIRM_PIN');
+  if(db.call)return json(await db.call('delete',{room,pin:b.confirm}));
   const r=await bind(db,'DELETE FROM rooms WHERE id=? AND pin=?',room,b.confirm).run();if(!r.meta.changes)fail(409,'CONFIRM_PIN');return json({ok:true});
  }
  if(path==='/api/kick'&&method==='POST'){
+  if(db.call)return json(await db.call('kick',{room,pid:checkedID(b.participant_id)}));
   const r=await bind(db,"UPDATE participants SET removed=1 WHERE id=? AND room_id=? AND EXISTS(SELECT 1 FROM rooms WHERE id=? AND phase='LOBBY' AND expires_at>"+NOW+")",checkedID(b.participant_id),room,room).run();
   if(!r.meta.changes)fail(409,'LOBBY_CLOSED');return json({ok:true});
  }
  if(path==='/api/distribute'&&method==='POST'){
   if(typeof b.distributed!=='boolean'||!Number.isInteger(b.round_number)||b.round_number<1||b.round_number>MAX_QUIZ_QUESTIONS)fail(400,'INVALID_DISTRIBUTION');
+  if(db.call)return json(await db.call('distribute',{room,number:b.round_number,distributed:b.distributed}));
   const guard="EXISTS(SELECT 1 FROM rooms WHERE id=? AND phase='FINAL_RESULTS' AND expires_at>"+NOW+")";
   const [r]=await db.batch([bind(db,'UPDATE rounds SET distributed=? WHERE room_id=? AND number=? AND winner_id IS NOT NULL AND '+guard,+b.distributed,room,b.round_number,room),
     bind(db,"UPDATE rooms SET revision=revision+1 WHERE id=? AND phase='FINAL_RESULTS' AND changes()>0",room)]);

@@ -6,7 +6,7 @@
     "build": "node scripts/build.mjs",
     "validate": "node scripts/validate-artifact.mjs",
     "build:vercel": "node scripts/build-vercel.mjs",
-    "test:vercel": "node --test tests/vercel.test.mjs tests/recovery.test.mjs"
+    "test:vercel": "node --test tests/vercel.test.mjs tests/recovery.test.mjs tests/postgres.test.mjs"
   },
   "dependencies": {
     "@libsql/client": "0.18.0",

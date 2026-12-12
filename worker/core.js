@@ -25,6 +25,7 @@ const hostCookie = room => 'sr_h_' + room;
 async function hostsRoom(req,db,room) {
   const key=cookie(req,hostCookie(room));
   if(!/^[a-f0-9]{64}$/.test(key))return false;
+  if(db.call)return db.call('host',{room,hash:await hash(key)});
   return !!await bind(db,'SELECT room_id FROM room_presenters WHERE room_id=? AND token_hash=?',room,await hash(key)).first();
 }
 async function requireHost(req,db,room) {
@@ -35,6 +36,7 @@ async function hostedRooms(req,db) {
     .filter(s=>/^sr_h_[0-9a-f-]{36}=[0-9a-f]{64}$/.test(s)).map(s=>s.split('=')[1]);
   if(!keys.length)return [];
   const hashes=await Promise.all(keys.map(hash));
+  if(db.call)return db.call('hosted',{hashes});
   const rows=await bind(db,`SELECT r.id AS room_id,r.pin,r.status,r.current_number AS round_number
     FROM live_rooms r JOIN room_presenters h ON h.room_id=r.id
     WHERE h.token_hash IN (SELECT value FROM json_each(?)) AND r.expires_at>${NOW}
@@ -42,6 +44,7 @@ async function hostedRooms(req,db) {
   return rows.results;
 }
 async function clean(db) {
+  if(db.call)return db.call('clean');
   await db.batch([bind(db,'DELETE FROM rooms WHERE expires_at<='+NOW),
     bind(db,'DELETE FROM host_sessions WHERE expires_at<='+NOW)]);
 }
@@ -59,6 +62,10 @@ function insertQuestions(db,room,questions,guard,args) {
 async function replaceQuestions(db,b) {
   const room=checkedID(b.room_id), questions=checkedQuestions(b.questions);
   if(!Number.isSafeInteger(b.state_version))fail(400,'INVALID_BODY');
+  if(db.call){
+    await db.call('replace',{room,questions,version:b.state_version});
+    return json({question_count:questions.length});
+  }
   const guard="EXISTS(SELECT 1 FROM live_rooms WHERE id=? AND status='LOBBY' AND state_version=? AND expires_at>"+NOW+")";
   const args=[room,b.state_version];
   const changes=await db.batch([
@@ -79,6 +86,12 @@ async function newRoom(env,b){
   await clean(env.DB);
   for(let i=0;i<5;i++){
     const pin=String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000),room=id(),projector=token();
+    if(env.DB.call){
+      const result=await env.DB.call('create',{room,pin,projector,hash:hostHash,repeat:b.allow_repeat,
+        reading:reading_seconds,seconds:answer_seconds,questions:questions??QUESTIONS});
+      if(result.conflict)continue;
+      return json({room_id:room,pin,projector_token:projector},201,{'set-cookie':setCookie(hostCookie(room),hostKey,604800)});
+    }
     const queries=[bind(env.DB,'INSERT INTO rooms(id,pin,projector_token,allow_repeat,question_count,reading_seconds,answer_seconds,created_at,expires_at) VALUES(?,?,?,?,?,?,?,'+NOW+','+NOW+'+?) ON CONFLICT(pin) DO NOTHING',room,pin,projector,+b.allow_repeat,questions?.length??QUESTIONS.length,reading_seconds,answer_seconds,7*DAY)];
     if(questions)queries.push(insertQuestions(env.DB,room,questions,'EXISTS(SELECT 1 FROM rooms WHERE id=?)',[room]));
     queries.push(bind(env.DB,'INSERT INTO room_presenters(room_id,token_hash) SELECT id,? FROM rooms WHERE id=?',hostHash,room));
@@ -116,7 +129,7 @@ function participantWrite(db,statements){
 const pinLookups=new Map();
 function lookupPin(db,pin){
   if(!pinLookups.has(pin)){
-    const pending=bind(db,'SELECT id,phase FROM rooms WHERE pin=? AND expires_at>'+NOW,pin).first()
+    const pending=(db.call?db.call('lookup',{pin}):bind(db,'SELECT id,phase FROM rooms WHERE pin=? AND expires_at>'+NOW,pin).first())
       .finally(()=>pinLookups.delete(pin));
     pinLookups.set(pin,pending);
   }
@@ -130,9 +143,21 @@ async function join(env,b,req){
   const room=await lookupPin(env.DB,b.pin);
   if(!room)fail(404,'ROOM_NOT_FOUND');
   const oldKey=cookie(req,'sr_p_'+room.id);
-  if(oldKey){const p=await bind(env.DB,'SELECT id,removed FROM participants WHERE room_id=? AND token_hash=?',room.id,await hash(oldKey)).first();if(p?.removed)fail(403,'REMOVED');if(p)return json({room_id:room.id,participant_id:p.id});}
+  if(oldKey&&env.DB.call){
+    try{
+      const p=await env.DB.batch('actor',room.id,{hash:await hash(oldKey)});
+      return json({room_id:room.id,participant_id:p.id});
+    }catch(e){if(e.code!=='ROOM_ACCESS_REQUIRED')throw e;}
+  }
+  if(oldKey&&!env.DB.call){const p=await bind(env.DB,'SELECT id,removed FROM participants WHERE room_id=? AND token_hash=?',room.id,await hash(oldKey)).first();if(p?.removed)fail(403,'REMOVED');if(p)return json({room_id:room.id,participant_id:p.id});}
   if(b.join_key!==undefined&&(typeof b.join_key!=='string'||!/^[0-9a-f]{64}$/.test(b.join_key)))fail(400,'INVALID_BODY');
   const key=b.join_key??token(),pid=id(),tokenHash=await hash(key);
+  if(env.DB.call){
+    const start=performance.now();
+    const player=await env.DB.batch('join',room.id,{pid,hash:tokenHash,name,avatar:b.avatar});
+    return json({room_id:room.id,participant_id:player.id},player.prior?200:201,{
+      ...dbTiming({duration:performance.now()-start}),'set-cookie':setCookie('sr_p_'+room.id,key,604800)});
+  }
   const [x]=await participantWrite(env.DB,[bind(env.DB,`INSERT INTO participants(id,room_id,token_hash,name,avatar,last_seen) SELECT ?,id,?,?,?,${NOW} FROM rooms WHERE id=? AND phase='LOBBY' AND expires_at>${NOW} ON CONFLICT DO NOTHING`,pid,tokenHash,name,b.avatar,room.id)]);
   if(!x.meta.changes){
     if(b.join_key){
@@ -147,7 +172,7 @@ async function join(env,b,req){
 async function actor(req,env,room,url,participantOnly=false){
   if(!participantOnly){
     const t=url.searchParams.get('projector');
-    if(t){const row=await bind(env.DB,'SELECT id FROM rooms WHERE id=? AND projector_token=? AND expires_at>'+NOW,room,t).first();if(!row)fail(403,'ROOM_ACCESS_REQUIRED');return {role:'projector'};}
+    if(t){const row=env.DB.call?await env.DB.call('projector',{room,token:t}):await bind(env.DB,'SELECT id FROM rooms WHERE id=? AND projector_token=? AND expires_at>'+NOW,room,t).first();if(!row)fail(403,'ROOM_ACCESS_REQUIRED');return {role:'projector'};}
     const role=url.searchParams.get('role');
     if(role==='host'){await requireHost(req,env.DB,room);return {role:'host'};}
     if(role!=='player'&&await hostsRoom(req,env.DB,room))return {role:'host'};
@@ -155,7 +180,7 @@ async function actor(req,env,room,url,participantOnly=false){
   const key=cookie(req,'sr_p_'+room);
   if(!key)fail(403,'ROOM_ACCESS_REQUIRED');
   const tokenHash=await hash(key);
-  const p=await bind(env.DB,'SELECT p.id,p.removed,p.last_seen FROM participants p JOIN rooms r ON r.id=p.room_id WHERE r.id=? AND p.token_hash=? AND r.expires_at>'+NOW,room,tokenHash).first();
+  const p=env.DB.call?await env.DB.batch('actor',room,{hash:tokenHash}):await bind(env.DB,'SELECT p.id,p.removed,p.last_seen FROM participants p JOIN rooms r ON r.id=p.room_id WHERE r.id=? AND p.token_hash=? AND r.expires_at>'+NOW,room,tokenHash).first();
   if(!p||p.removed)fail(403,p?.removed?'REMOVED':'ROOM_ACCESS_REQUIRED');
   return {role:'player',pid:p.id,tokenHash,lastSeen:p.last_seen};
 }
@@ -166,6 +191,11 @@ async function submit(req,env,b,url){
   const session=cookie(req,'sr_p_'+room);
   if(!session)fail(403,'ROOM_ACCESS_REQUIRED');
   const tokenHash=await hash(session);
+  if(env.DB.call){
+    const start=performance.now();
+    const receipt=await env.DB.batch('submit',room,{key,round:rid,hash:tokenHash,answer:b.answer});
+    return json(receipt,200,dbTiming({duration:performance.now()-start}));
+  }
   const query=`INSERT INTO submissions(id,room_id,round_number,round_id,participant_id,request_key,answer,is_correct,accepted_at)
     SELECT ?,v.id,v.current_number,v.round_id,p.id,?,?,CASE WHEN ?=COALESCE(q.correct,json_extract(?,'$['||(v.current_number-1)||']')) THEN 1 ELSE 0 END,${NOW}
     FROM live_rooms v JOIN participants p ON p.room_id=v.id

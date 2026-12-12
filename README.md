@@ -62,7 +62,11 @@ Choose **Export CSV** to download `studio-rush-winners.csv`. It contains the roo
 
 Pushes to `main` run the game tests and deploy to the `studio-rush-game` Vercel project. GitHub Actions authenticates with a project-scoped OIDC policy for the production workflow. The project uses Hono and Node.js 24.
 
-Configure `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` with writable access to the game's Turso database. The production build applies the versioned migrations. Visit `/healthz` to check the database and `/presenter` to create a room. The daily cron also runs the existing seven-day cleanup.
+For Supabase, install `supabase/studio.sql` once in a transaction on the dedicated project and provision a random server credential by storing only its SHA-256 digest in `studio_rush.credential`. Set the sensitive production variable `STUDIO_SUPABASE` to JSON with keys `origin`, `publishable`, and `secret`. Only server code reads them. Production verifies access before deployment. When this variable is present all room operations go to PostgreSQL, including cleanup and exports. No existing rooms are copied and there is no automatic failover between databases.
+
+The GitHub verification job uses an ephemeral PostgreSQL cluster to test 400 isolated players before release. To run it locally with PostgreSQL and pg_virtualenv installed, run `npm run build` followed by `node --test tests/postgres.test.mjs`.
+
+For legacy SQLite deployments only, configure `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` with writable access to the game's Turso database. The production build applies the versioned migrations. Visit `/healthz` to check the database and `/presenter` to create a room. The daily cron also runs the existing seven-day cleanup.
 
 ### Moving existing rooms
 
@@ -111,7 +115,7 @@ The browser suites use Playwright and its Chromium browser. Install them locally
 
 The browser receives room updates through server-sent events and resynchronises after a disconnect. The server checks the room, round attempt, session and time window before accepting a submission. A database constraint allows one recorded answer per player per round. A trigger records the receipt and awards the first eligible correct submission the round prize in one transaction. The leaderboard counts accepted correct submissions for each player. Retrying the same request returns its existing receipt.
 
-The Vercel function stores questions, submissions and results in Turso.
+The Vercel function stores questions, submissions and results in the configured database.
 
 | Path | Contents |
 | --- | --- |

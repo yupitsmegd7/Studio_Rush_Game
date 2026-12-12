@@ -1,5 +1,10 @@
 async function action(env,b){
   const room=checkedID(b.room_id), db=env.DB;
+  if(db.call){
+    if(b.action!=='end'&&(!Number.isSafeInteger(b.state_version)||b.state_version<0))fail(409,'STATE_CHANGED');
+    await db.call('action',{room,action:b.action,round_id:b.round_id??null,state_version:b.state_version});
+    return json({ok:true});
+  }
   const v=await bind(db,'SELECT * FROM live_rooms WHERE id=? AND expires_at>'+NOW,room).first();
   if(!v)fail(404,'ROOM_NOT_FOUND');
   if(b.action==='end') {
@@ -56,7 +61,7 @@ async function snapshot(db,room,a) {
   const tick=NOW;
   const bulk=a.role==='stream-players';
   const visibility=bulk||a.role==='player'?0:1000;
-  const row=await bind(db,`WITH scores AS (
+  const row=db.call?await db.call('frame',{room,role:a.role,pid:a.pid}):await bind(db,`WITH scores AS (
       SELECT p.id,p.name,p.last_seen,coalesce(t.correct,0) correct,coalesce(t.fastest,0)*2 bonus,
              coalesce(t.correct*10+t.fastest*2,0) points,coalesce(t.elapsed,0) elapsed
       FROM participants p LEFT JOIN score_totals t ON t.participant_id=p.id
@@ -82,15 +87,16 @@ async function snapshot(db,room,a) {
     LEFT JOIN receipts wr ON wr.participant_id=w.participant_id AND wr.request_key=w.request_key
     WHERE l.id=? AND l.expires_at>${tick}`,room,...(bulk?[]:[a.pid||'']),room).first();
   if(!row)fail(404,'ROOM_NOT_FOUND');
-  const me=bulk?null:JSON.parse(row.personal||'null');
+  const decode=value=>typeof value==='string'?JSON.parse(value):value;
+  const me=bulk?null:decode(row.personal||'null');
   if(a.role==='player'&&(!me||me.removed))fail(403,'REMOVED');
   const {id:room_id,pin,round_id,current_number:round_number,status,state_version,server_now,opened_at,closed_at,deadline_at,participant_count,connected_count}=row;
   const result={room_id,pin,round_id,round_number,status,state_version,server_now,opened_at,closed_at,deadline_at,participant_count,connected_count,
-    question_count:row.question_count,reading_seconds:row.reading_seconds,answer_seconds:row.answer_seconds,leaderboard:JSON.parse(row.leaderboard),
-    submission_count:row.submission_count||0,allow_repeat:!!row.allow_repeat,participants:JSON.parse(row.roster),me,winner:null,question:null};
+    question_count:row.question_count,reading_seconds:row.reading_seconds,answer_seconds:row.answer_seconds,leaderboard:decode(row.leaderboard),
+    submission_count:row.submission_count||0,allow_repeat:!!row.allow_repeat,participants:decode(row.roster),me,winner:null,question:null};
   if(a.role==='host')result.projector_token=row.projector_token;
   if(['COUNTDOWN','QUESTION_OPEN','QUESTION_LOCKED','WINNER_REVEAL','ANSWER_EXPLANATION'].includes(status)){
-    const q=row.custom_id?{...row,id:row.custom_id,options:JSON.parse(row.options)}:QUESTIONS[round_number-1];
+    const q=row.custom_id?{...row,id:row.custom_id,options:decode(row.options)}:QUESTIONS[round_number-1];
     result.question={id:q.id,topic:q.topic,prompt:q.prompt,options:q.options};
     if(status==='ANSWER_EXPLANATION'){result.question.correct=q.correct;result.question.explanation=q.explanation;}
   }
@@ -98,10 +104,11 @@ async function snapshot(db,room,a) {
     result.winner={participant_id:row.winner_id,display_name:row.winner_name,response_time_ms:row.winning_duration,accepted_at:row.winning_time};
   }
   if(status==='FINAL_RESULTS')result.results=await results(db,room);
-  if(bulk)return {state:result,players:new Map(JSON.parse(row.personal).map(p=>[p.participant_id,p]))};
+  if(bulk)return {state:result,players:new Map(decode(row.personal).map(p=>[p.participant_id,p]))};
   return result;
 }
 async function results(db,room){
+ if(db.call)return db.call('results',{room});
  const list=await bind(db,`SELECT g.number AS round_number,g.winner_id AS winner_participant_id,p.name AS winner_display_name,
  h.accepted_at AS authoritative_submitted_at,h.response_time_ms AS response_duration_ms,q.question_id,q.topic,
  g.outcome,CASE WHEN g.winner_id IS NULL THEN 'not_applicable' WHEN g.distributed=1 THEN 'distributed' ELSE 'pending' END AS prize_distribution_status
@@ -117,7 +124,8 @@ function exportCSV(rows){
 }
 async function touch(db,room,a){
   if(!a.pid||Date.now()-a.lastSeen<10000)return;
-  await participantWrite(db,[bind(db,'UPDATE participants SET last_seen='+NOW+' WHERE id=? AND room_id=? AND removed=0 AND last_seen<'+NOW+'-10000',a.pid,room)]);
+  if(db.call)await db.batch('touch',room,{pid:a.pid});
+  else await participantWrite(db,[bind(db,'UPDATE participants SET last_seen='+NOW+' WHERE id=? AND room_id=? AND removed=0 AND last_seen<'+NOW+'-10000',a.pid,room)]);
   a.lastSeen=Date.now();
 }
 const revisions=new Map();
@@ -125,7 +133,7 @@ async function revision(db,room){
   const entry=revisions.get(room),now=Date.now();
   if(entry&&entry.until>now)return entry.value;
   if(revisions.size>128)revisions.clear();
-  const value=bind(db,`SELECT state_version FROM live_rooms WHERE id=? AND expires_at>${NOW}`,room).first();
+  const value=db.call?db.call('revision',{room}):bind(db,`SELECT state_version FROM live_rooms WHERE id=? AND expires_at>${NOW}`,room).first();
   const pending={until:now+180,value};
   revisions.set(room,pending);
   try{return await value;}catch(e){if(revisions.get(room)===pending)revisions.delete(room);throw e;}
