@@ -2,6 +2,9 @@ name: Phone connection recovery
 on:
   push:
     branches: [qa/phone-recovery-kiit]
+concurrency:
+  group: qa-phone-recovery-kiit
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

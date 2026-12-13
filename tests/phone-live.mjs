@@ -56,7 +56,7 @@ try {
   console.log('PHONE recovered without refresh');
   await action('start');
   await Promise.all(views.map(async v=>{
-    await v.page.locator('#choice-1:enabled').click();
+    await v.page.locator('#choice-2:enabled').click();
     await v.page.getByText('Your answer is recorded.',{exact:false}).first().waitFor();
     assert(!/interrupted|reconnecting/i.test(await v.page.locator('body').innerText()));
     console.log('PHONE',v.tag,'answer confirmed',v.states,'state requests',v.streams,'stream attempts');
