@@ -128,6 +128,24 @@ async function touch(db,room,a){
   else await participantWrite(db,[bind(db,'UPDATE participants SET last_seen='+NOW+' WHERE id=? AND room_id=? AND removed=0 AND last_seen<'+NOW+'-10000',a.pid,room)]);
   a.lastSeen=Date.now();
 }
+// actor() has already authorized this read. Presence is only an online indicator.
+// Coalesce poll and stream writes and keep a slow database off the response path.
+const presence=new Map();
+function refreshPresence(db,room,a,ctx){
+  const now=Date.now();
+  if(!a.pid||now-a.lastSeen<10000)return;
+  const key=room+':'+a.pid;
+  if(presence.get(key)>now)return;
+  if(presence.size>2000)for(const [k,until] of presence)if(until<=now)presence.delete(k);
+  presence.set(key,Infinity);
+  const task=touch(db,room,a).then(()=>{
+    presence.set(key,Date.now()+10000);
+  },error=>{
+    if(error.status===403||error.status===404)a.denied=true;
+    presence.set(key,Date.now()+5000+Math.random()*3000);
+  });
+  ctx?.waitUntil?.(task);
+}
 const revisions=new Map();
 async function revision(db,room){
   const entry=revisions.get(room),now=Date.now();
@@ -163,9 +181,9 @@ function playerView(state,a,url){
     ['WINNER_REVEAL','ANSWER_EXPLANATION','FINAL_RESULTS'].includes(state.status))return state;
   return {...state,partial_board:true,leaderboard:board.filter((p,i)=>i<10||p.id===a.pid)};
 }
-async function events(req,env,room,a){
+async function events(req,env,room,a,ctx){
   const url=new URL(req.url);
-  await touch(env.DB,room,a);
+  refreshPresence(env.DB,room,a,ctx);
   const shared=a.role==='player'&&env.feed;
   async function seat(frame){
     const me=frame.players.get(a.pid);
@@ -193,7 +211,8 @@ async function events(req,env,room,a){
           const interval=(shared?850:watchStart?200:900)+Math.random()*150;
           await pause(boundary&&!shared?Math.min(interval,Math.max(15,boundary-Date.now())):interval);
           if(stopped||req.signal.aborted)break;
-          if(a.pid&&Date.now()>=nextTouch){await touch(env.DB,room,a);nextTouch=Date.now()+16000+Math.random()*6000;}
+          if(a.denied)fail(403,'ROOM_ACCESS_REQUIRED');
+          if(a.pid&&Date.now()>=nextTouch){refreshPresence(env.DB,room,a,ctx);nextTouch=Date.now()+16000+Math.random()*6000;}
           const frame=shared?await readShared():null;
           const r=frame?frame.state:await revision(env.DB,room);
           if(!r){controller.enqueue(enc.encode('event: denied\ndata: {}\n\n'));break;}

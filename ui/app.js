@@ -6,7 +6,7 @@
  const sessionPut=(k,v)=>{try{if(v==null)sessionStorage.removeItem(k);else sessionStorage.setItem(k,v);}catch{}};
  const model={page:room?'room':page==='/presenter'?'presenter':page==='/join'?'join':'landing',role,room,pin:u.searchParams.get('pin')||'',avatar:0,nickname:'',rooms:[],connected:true,busy:false,audioEnabled:false,state:null,notice:''};
  const messages={STORAGE_BLOCKED:'The quiz database is temporarily unavailable. Rooms cannot open or accept answers yet.',SERVICE_UNAVAILABLE:'Service temporarily unavailable. Please try again shortly.',INVALID_PIN:'Enter the six-digit room PIN.',ROOM_NOT_FOUND:'That room has expired or the PIN is incorrect.',INVALID_NICKNAME:'Use 1–22 letters, numbers, spaces, apostrophes, dots or hyphens. Start with a letter or number.',NAME_TAKEN:'That nickname is taken. Try another.',JOIN_CLOSED:'The presenter has already started this game.',STATE_CHANGED:'The room just changed. Check the current controls.',ROUND_CLOSED:'This round has closed.',ALREADY_SUBMITTED:'Your first answer is already recorded.',REPEAT_INELIGIBLE:'You already won a round. You can follow along with this room.',REMOVED:'The presenter removed this session from the room.',ROOM_ACCESS_REQUIRED:'This browser needs a valid room session. Join from the event PIN or reopen the projector link.',LOBBY_CLOSED:'The lobby has closed.',INVALID_TRANSITION:'That action is unavailable in the current phase.',NETWORK:'Connection interrupted. Reconnecting…'};
- let source,timer,pollTimer,watchdog,retry=0,failures=0,netEpoch=0,polling=false,audioCtx,anchor=null,uncertainty=Infinity,modalOpen=false;
+ let source,timer,pollTimer,watchdog,answerTimer,failures=0,netEpoch=0,polling=false,audioCtx,anchor=null,uncertainty=Infinity,modalOpen=false;
  const label=e=>messages[e?.code]||e?.message||'Please try again.';
  function announce(s){notice.textContent=s;notice.className=s?'banner live-notice':'';}
  function draw(){
@@ -46,11 +46,31 @@
    return '?'+q;
  }
  async function api(path,body,method,timeout=12000){
-   const r=await fetch('/api/'+path,{method:method||(body===undefined?'GET':'POST'),credentials:'same-origin',cache:'no-store',
-     headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
-   const d=await r.json();
-   if(path.startsWith('state?'))d.processingMs=Number(/app;dur=([\d.]+)/.exec(r.headers.get('server-timing')||'')?.[1]||0);
-   if(!r.ok)throw Object.assign(new Error(d.detail||messages[d.error]||'The request could not be completed.'),{code:d.error,status:r.status});return d;
+   // A number of mobile webviews implement AbortController but not AbortSignal.timeout.
+   const controller=typeof AbortController==='function'?new AbortController():null;
+   let deadline;
+   const timedOut=new Promise((_,reject)=>{
+     deadline=setTimeout(()=>{controller?.abort();reject(new Error('Request timed out. Please try again.'));},timeout);
+   });
+   async function request(){
+     const r=await fetch('/api/'+path,{method:method||(body===undefined?'GET':'POST'),credentials:'same-origin',cache:'no-store',
+       headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:controller?.signal});
+     const d=await r.json();
+     if(!r.ok)throw Object.assign(new Error(d.detail||messages[d.error]||'The request could not be completed.'),{code:d.error,status:r.status});
+     if(path.startsWith('state?'))d.processingMs=Number(/app;dur=([\d.]+)/.exec(r.headers.get('server-timing')||'')?.[1]||0);
+     return d;
+   }
+   try{return await Promise.race([request(),timedOut]);}finally{clearTimeout(deadline);}
+ }
+ async function joinPlayer(packet){
+   for(let attempt=0;;attempt++){
+     try{return await api('join',packet,'POST',12000);}
+     catch(e){
+       if(e.status<500||e.code==='STORAGE_BLOCKED'||attempt>=2)throw e;
+       announce('Trying to join again.');
+       await new Promise(resolve=>setTimeout(resolve,(500+Math.random()*500)*2**attempt));
+     }
+   }
  }
  const serverTime=()=>anchor===null?Date.now():anchor.time+performance.now()-anchor.perf;
  function calibrate(server,begin,end){const half=Math.max(0,end-begin)/2;if(!anchor||end-anchor.perf>15000||half<=uncertainty+3){anchor={time:server+half,perf:end};uncertainty=half;}}
@@ -78,7 +98,14 @@
    if(!ms&&s.status==='QUESTION_OPEN')for(const tile of document.querySelectorAll('[data-act="answer"]'))tile.disabled=true;
  }
  function accept(s){
-   const prev=model.state;if(prev&&(s.state_version<prev.state_version||s.state_version===prev.state_version&&s.server_now<prev.server_now))return;
+   const prev=model.state;
+   failures=0;
+   if(notice.textContent===messages.NETWORK||notice.textContent===messages.STORAGE_BLOCKED)announce('');
+   if(prev&&(s.state_version<prev.state_version||s.state_version===prev.state_version&&s.server_now<prev.server_now)){
+     // A cached lobby/countdown can trail the local clock. Keep the newer screen.
+     if(!model.connected){model.connected=true;draw();}
+     return;
+   }
    if(!anchor)anchor={time:s.server_now,perf:performance.now()};
    const visibleChange=!prev||s.state_version!==prev.state_version||s.connected_count!==prev.connected_count||
      (s.leaderboard||[]).some((p,i)=>p.online!==prev.leaderboard?.[i]?.online)||s.me?.submission!==prev.me?.submission||!model.connected;
@@ -88,7 +115,10 @@
    model.csvURL='/api/export?room_id='+room;
    if(s.projector_token)model.projectorURL=location.origin+'/projector?room='+room+'#'+s.projector_token;
    if(prev?.round_id===s.round_id&&prev?.me?.submission&&s.me&&!s.me.submission&&s.status==='QUESTION_OPEN')s.me.submission=prev.me.submission;
-   if(s.me?.submission)sessionPut(pendingKey(),null);
+   if(s.me?.submission){
+     sessionPut(pendingKey(),null);
+     if(notice.textContent==='Confirmation pending. Reconnecting with the same answer.')announce('Answer recorded.');
+   }
    model.submitting=!!pending()&&s.status==='QUESTION_OPEN';model.pendingAnswer=model.submitting?pending()?.answer:undefined;
    if(prev?.status!==s.status){
      lastCount=undefined;announce('');modalOpen=false;
@@ -111,52 +141,99 @@
      }else draw();
    }
  }
- async function sync(){
-   const t=performance.now(),s=await api('state'+pathQuery());calibrate(s.server_now,t+s.processingMs,performance.now());accept(s);return s;
+ async function sync(epoch=netEpoch,fromPoll=false){
+   const t=performance.now(),s=await api('state'+pathQuery(),undefined,'GET',8000);
+   if(epoch!==netEpoch||(fromPoll&&!polling))return;
+   calibrate(s.server_now,t+s.processingMs,performance.now());accept(s);return s;
+ }
+ function stopConnection(){
+   ++netEpoch;polling=false;
+   clearTimeout(timer);clearTimeout(watchdog);clearTimeout(pollTimer);
+   const old=source;source=null;old?.close();
  }
  function netError(e){
    if(e?.status===403||e?.status===404){
-     source?.close();clearTimeout(timer);clearTimeout(pollTimer);++netEpoch;model.connected=false;model.busy=false;model.submitting=false;
-     if(role==='host'&&e.code==='ROOM_ACCESS_REQUIRED'){location.replace('/presenter');return;}
+     stopConnection();model.connected=false;model.busy=false;model.submitting=false;
+     if(role==='host'&&e.code==='ROOM_ACCESS_REQUIRED'){location.replace('/presenter');return true;}
      root.innerHTML=window.renderView({...model,page:'error',errorMessage:label(e)});announce('');return true;
    }
-   model.connected=false;announce(e?.code==='STORAGE_BLOCKED'?messages.STORAGE_BLOCKED:messages.NETWORK);return false;
+   // A dropped stream alone does not imply the room is unreachable.
+   failures++;
+   if(e&&failures<2&&e.code!=='STORAGE_BLOCKED')return false;
+   if(model.connected){model.connected=false;if(!modalOpen)draw();}
+   announce(e?.code==='STORAGE_BLOCKED'?messages.STORAGE_BLOCKED:messages.NETWORK);
+   return false;
  }
- function poll(epoch){
-   if(epoch!==netEpoch||!polling||model.state?.status==='FINAL_RESULTS')return;clearTimeout(pollTimer);
-   const delay=!model.connected?5000:role==='host'?750:model.state?.status==='QUESTION_OPEN'||model.state?.status==='COUNTDOWN'?1100:3000;
-   pollTimer=setTimeout(async()=>{try{await sync();}catch(e){if(epoch!==netEpoch||netError(e))return;}poll(epoch);},delay+Math.random()*350);
+ function resumeAnswer(){
+   const packet=pending();
+   if(role==='player'&&packet&&model.state?.status==='QUESTION_OPEN'&&!model.state.me?.submission&&!sending&&!answerTimer)
+     void sendAnswer(packet);
  }
- async function connect(){
-   polling=false;const epoch=++netEpoch;clearTimeout(watchdog);clearTimeout(timer);clearTimeout(pollTimer);source?.close();
-   try{await sync();if(epoch!==netEpoch)return;announce('');}
-   catch(e){if(epoch!==netEpoch||netError(e))return;timer=setTimeout(connect,e.code==="STORAGE_BLOCKED"?16000+Math.random()*5000:Math.min(12000,700*2**Math.min(4,retry++))*(.75+Math.random()*.5));return;}
-   if(model.state.status==='FINAL_RESULTS')return;
-   if(pending()&&model.state.status==='QUESTION_OPEN'&&role==='player'&&!model.state.me?.submission)void sendAnswer(pending());
-   if(role==='host'||!window.EventSource){polling=true;poll(epoch);return;}
-   if(failures>=2){polling=true;poll(epoch);}
-   const es=source=new EventSource('/api/events'+pathQuery());
+ function poll(epoch,immediate=false){
+   if(epoch!==netEpoch||!polling||model.state?.status==='FINAL_RESULTS')return;
+   clearTimeout(pollTimer);
+   const delay=failures?Math.min(8000,650*2**Math.min(4,failures-1)):role==='host'?750:1400;
+   pollTimer=setTimeout(async()=>{
+     if(epoch!==netEpoch||!polling)return;
+     try{
+       if(await sync(epoch,true))resumeAnswer();
+     }catch(e){if(epoch!==netEpoch||!polling||netError(e))return;}
+     poll(epoch);
+   },immediate?Math.random()*180:delay+Math.random()*350);
+ }
+ function openStream(epoch){
+   if(epoch!==netEpoch||model.state?.status==='FINAL_RESULTS')return;
+   let es;
+   function current(){return epoch===netEpoch&&source===es;}
+   function fallback(){
+     if(!current())return;
+     source=null;es?.close();clearTimeout(watchdog);
+     if(!polling){polling=true;poll(epoch,true);}
+     // Keep short requests running even if a proxy repeatedly rejects event streams.
+     timer=setTimeout(()=>openStream(epoch),30000+Math.random()*15000);
+   }
+   try{es=source=new EventSource('/api/events'+pathQuery());}
+   catch{if(!polling){polling=true;poll(epoch,true);}return;}
    function armWatchdog(){
      clearTimeout(watchdog);
-     watchdog=setTimeout(()=>{
-       if(epoch===netEpoch&&!polling){polling=true;poll(epoch);}
-     },4500+Math.random()*500);
+     watchdog=setTimeout(fallback,6500+Math.random()*500);
    }
    armWatchdog();
-   es.addEventListener('heartbeat',()=>{if(epoch===netEpoch)armWatchdog();});
-   es.addEventListener('state',ev=>{if(epoch!==netEpoch)return;try{const s=JSON.parse(ev.data);accept(s);armWatchdog();polling=false;clearTimeout(pollTimer);if(s.status==='FINAL_RESULTS'){es.close();clearTimeout(watchdog);}failures=0;retry=0;announce('');}catch{}});
-   es.addEventListener('renew',()=>{es.close();if(epoch===netEpoch)timer=setTimeout(connect,80+Math.random()*300);});
-   es.addEventListener('denied',()=>{es.close();if(epoch===netEpoch)connect();});
-   es.onerror=()=>{es.close();if(epoch!==netEpoch)return;failures++;netError();if(failures>=2){polling=true;poll(epoch);}timer=setTimeout(connect,Math.min(15000,600*2**Math.min(retry++,5))*(.75+Math.random()*.5));};
-
+   es.addEventListener('heartbeat',()=>{if(current())armWatchdog();});
+   es.addEventListener('state',ev=>{
+     if(!current())return;
+     try{accept(JSON.parse(ev.data));}catch{fallback();return;}
+     polling=false;clearTimeout(pollTimer);armWatchdog();
+     if(model.state.status==='FINAL_RESULTS')stopConnection();
+   });
+   es.addEventListener('renew',()=>{
+     if(!current())return;
+     source=null;es.close();clearTimeout(watchdog);
+     timer=setTimeout(()=>openStream(epoch),80+Math.random()*300);
+   });
+   es.addEventListener('denied',()=>{if(current())connect();});
+   es.onerror=fallback;
+ }
+ async function connect(){
+   stopConnection();const epoch=netEpoch;
+   try{if(!await sync(epoch)||epoch!==netEpoch)return;}
+   catch(e){
+     if(epoch!==netEpoch||netError(e))return;
+     timer=setTimeout(connect,e.code==='STORAGE_BLOCKED'?16000+Math.random()*5000:Math.min(8000,650*2**Math.min(4,failures-1))*(.75+Math.random()*.5));return;
+   }
+   if(model.state.status==='FINAL_RESULTS')return;
+   resumeAnswer();
+   if(role==='host'||!window.EventSource){polling=true;poll(epoch);return;}
+   openStream(epoch);
  }
  let sending=false,hostActing=false;
  async function sendAnswer(packet){
    if(sending)return;
+   let retryAnswer=false;
    model.pendingAnswer=packet.answer;
    sending=true;model.busy=true;model.submitting=true;draw();
    try{
-     const result=await api('submit',packet,'POST',40000);
+     const result=await api('submit',packet,'POST',10000);
      sessionPut('sr-selection:'+room+':'+packet.round_id,String(packet.answer));
      const selection='sr-answer:'+room+':'+packet.round_id;
      sessionPut(selection,null);
@@ -165,8 +242,14 @@
      tone(660,.12);
      announce(result.result==='INCORRECT'?'Answer recorded. The round continues for other players.':'Answer recorded. Watch for the presenter’s reveal.');
    }
-   catch(e){if(e.status&&e.status<500){sessionPut('sr-answer:'+room+':'+packet.round_id,null);announce(label(e));}else{announce('Confirmation pending. Reconnecting with the same answer.');clearTimeout(timer);timer=setTimeout(connect,900+Math.random()*400);}try{await sync();}catch{}}
-   finally{sending=false;model.busy=false;model.submitting=!!pending()&&model.state?.status==="QUESTION_OPEN";draw();}
+   catch(e){if(e.status&&e.status<500){sessionPut('sr-answer:'+room+':'+packet.round_id,null);announce(label(e));try{await sync();}catch{}}else{announce('Confirmation pending. Reconnecting with the same answer.');retryAnswer=true;}}
+   finally{
+     sending=false;model.busy=false;model.submitting=!!pending()&&model.state?.status==="QUESTION_OPEN";draw();
+     if(retryAnswer&&model.submitting){
+       clearTimeout(answerTimer);
+       answerTimer=setTimeout(()=>{answerTimer=null;resumeAnswer();},900+Math.random()*400);
+     }
+   }
  }
  function dialog(title,detail,yes){
    return new Promise(resolve=>{modalOpen=true;const d=document.createElement('dialog'),h=document.createElement('h2'),p=document.createElement('p'),ok=document.createElement('button'),cancel=document.createElement('button');
@@ -194,10 +277,10 @@
    try{
      if(act==='join'){const pin=String(vals.get('pin')||model.pin).trim();if(!vals.has('nickname')){location.assign('/join?pin='+encodeURIComponent(pin));return;}
        const keyName='sr-join:'+pin;
-       const joinKey=sessionGet(keyName)||(randomID()+randomID()).replaceAll('-','');
+       const joinKey=sessionGet(keyName)||(randomID()+randomID()).replace(/-/g,'');
        sessionPut(keyName,joinKey);
        if(submit)submit.textContent='Joining…';
-       const d=await api('join',{pin,nickname:String(vals.get('nickname')||''),avatar:Number(vals.get('avatar')||model.avatar||0),join_key:joinKey},'POST',40000);
+       const d=await joinPlayer({pin,nickname:String(vals.get('nickname')||''),avatar:Number(vals.get('avatar')||model.avatar||0),join_key:joinKey});
        sessionPut(keyName,null);location.assign('/play?room='+d.room_id);}
      if(act==='create'||act==='import'){
        const imp=model.quizImport;if(imp&&!imp.questions)return;
@@ -212,7 +295,7 @@
  function countQuestions(count){return count+' question'+(count===1?'':'s')+' ready in this room.';}
  document.addEventListener('click',async ev=>{
    const b=ev.target.closest('[data-act]');if(!b||b.tagName==='FORM'||b.disabled)return;const act=b.dataset.act;
-   if(act==='audio'){try{audioCtx??=new (window.AudioContext||window.webkitAudioContext)();await audioCtx.resume();model.audioEnabled=!model.audioEnabled;tone(440,.11);draw();}catch{announce('Audio is unavailable in this browser.');}return;}
+   if(act==='audio'){try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();await audioCtx.resume();model.audioEnabled=!model.audioEnabled;tone(440,.11);draw();}catch{announce('Audio is unavailable in this browser.');}return;}
    if(act==='copy'){try{await navigator.clipboard.writeText(model.joinURL);announce('Join link copied.');}catch{announce(model.joinURL);}return;}
    if(act==='clear-workbook'){model.quizImport=null;draw();return;}
    if(act==='answer'){const s=model.state;if(s?.status==='QUESTION_OPEN'&&!pending()&&!s.me?.submission&&serverTime()<=s.deadline_at){const p={room_id:room,round_id:s.round_id,answer:Number(b.dataset.index),idempotency_key:randomID()};sessionPut(pendingKey(),JSON.stringify(p));await sendAnswer(p);}return;}
@@ -236,15 +319,7 @@
     if(role==='projector'){model.projectorToken=location.hash.slice(1)||sessionGet('sr-projector:'+room)||'';if(location.hash){sessionPut('sr-projector:'+room,model.projectorToken);history.replaceState(null,'',location.pathname+location.search);}}
     draw();await connect();
   }else if(model.page==='presenter'){draw();try{model.rooms=(await api('rooms')).rooms;}catch(e){announce(label(e));}draw();}
-  else {
-    draw();
-    if(model.page==='join'||model.page==='landing'){
-      try{
-        const check=await fetch('/healthz',{cache:'no-store',signal:AbortSignal.timeout(5000)});
-        if(check.status===503)announce(messages.STORAGE_BLOCKED);
-      }catch{}
-    }
-  }
+  else draw();
  }
  window.addEventListener('online',()=>{if(room)connect();});window.addEventListener('offline',()=>{if(room)netError();});
  window.addEventListener('pageshow',e=>{if(e.persisted&&room)connect();});

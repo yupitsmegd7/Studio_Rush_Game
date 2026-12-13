@@ -325,7 +325,7 @@
       case 'error': body='<section class="stage status-stage">'+message('Room access','Unable to open this room.',m.errorMessage)+'<a class="btn secondary" href="/join">Join a game</a></section>';break;
       default: body=landing();
     }
-    const notice=m.notice || (m.page==='room' && m.connected===false?'Connection interrupted. Reconnecting to the room…':'');
+    const notice=m.notice || '';
     return '<div class="shell '+human+' page-'+escape(m.page || 'landing')+'">'+top(m,role)+'<main id="main" class="frame">'+
       (notice?'<div class="banner" role="status">'+escape(notice)+'</div>':'')+body+'</main>'+footer(m)+'</div>';
   };
