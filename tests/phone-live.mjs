@@ -2,7 +2,15 @@ import {chromium,webkit,devices,request} from 'playwright';
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
 const baseURL='https://studio-rush-game.vercel.app';
-const presenter=await request.newContext({baseURL,extraHTTPHeaders:{origin:baseURL}});
+let cookie='';
+async function api(method,path,{data}={}){
+  const r=await fetch(baseURL+path,{method,headers:{cookie,origin:baseURL,...(data?{'content-type':'application/json'}:{})},body:data&&JSON.stringify(data)});
+  const c=r.headers.get('set-cookie');
+  if(c)cookie=c.split(';')[0];
+  if(!r.ok)console.log('PHONE host',method,path.split('?')[0],r.status);
+  return {status:()=>r.status,ok:()=>r.ok,json:()=>r.json(),text:()=>r.text()};
+}
+const presenter={get:api.bind(null,'GET'),post:api.bind(null,'POST'),delete:api.bind(null,'DELETE'),dispose(){}};
 const phoneBrowsers=[];
 let room;
 const views=[];
@@ -26,7 +34,8 @@ try {
     const context=await browser.newContext({...devices[device],baseURL});
     const page=await context.newPage();page.setDefaultTimeout(19000);
     const view={tag,page,context,states:0,streams:0,errors:[]};views.push(view);
-    page.on('pageerror',e=>view.errors.push(e.name));
+    page.on('pageerror',e=>{console.log('PHONE page error',tag,e.name);view.errors.push(e.name)});
+    page.on('response',r=>{const path=new URL(r.url()).pathname;if(r.status()>=400||path==='/api/join')console.log('PHONE',tag,path,r.status());});
     page.on('request',req=>{const path=new URL(req.url()).pathname;if(path==='/api/state')view.states++;if(path==='/api/events')view.streams++});
     if(blocked){
       await page.addInitScript(()=>Object.defineProperty(AbortSignal,'timeout',{value:undefined,configurable:true}));
@@ -40,7 +49,7 @@ try {
     await page.goto('/join?pin='+pin);
     await page.getByLabel('Nickname').fill('Test '+tag);
     await page.getByRole('button',{name:'Join room'}).click();
-    await page.locator('.phase-lobby').waitFor();
+    try{await page.locator('.phase-lobby').waitFor()}catch(e){console.log('PHONE lobby',tag,new URL(page.url()).pathname,(await page.locator('#notice').textContent())?.slice(0,140));throw e;}
     console.log('PHONE',tag,'joined');
   }
   await wait(2600);
