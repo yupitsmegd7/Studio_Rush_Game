@@ -1,0 +1,33 @@
+name: Phone connection recovery
+on:
+  push:
+    branches: [qa/phone-recovery-kiit]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Prepare mobile browsers
+        run: |
+          mkdir -p "$RUNNER_TEMP/phone"
+          cp tests/phone-live.mjs "$RUNNER_TEMP/phone/"
+          cd "$RUNNER_TEMP/phone"
+          npm install --no-audit --no-fund playwright@1.56.1
+          npx playwright install --with-deps chromium webkit
+      - name: Wait for the phone fix
+        run: |
+          for i in {1..42}; do
+            if curl --max-time 15 -fsS https://studio-rush-game.vercel.app/app.js | grep -F 'function joinPlayer(' > /dev/null; then exit 0; fi
+            sleep 10
+          done
+          exit 1
+      - name: Exercise phone connections in one disposable room
+        run: node "$RUNNER_TEMP/phone/phone-live.mjs"
